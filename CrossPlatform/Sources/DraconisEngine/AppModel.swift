@@ -18,6 +18,8 @@ final class AppModel {
     var games: [GameInstall] = []
     var runners: [Runner] = []
     var umuRun: URL?
+    /// Steam libraries that hold Titanfall 2 but aren't mounted.
+    var unavailableLibraries: [String] = []
     var scanning = false
 
     // Northstar
@@ -142,6 +144,10 @@ final class AppModel {
             return (GameLocator.all(extraFolders: folders), runners, RunnerDownloads.umuRun())
         }.value
         games = found
+        unavailableLibraries = found.isEmpty
+            ? SteamLocator.installs().flatMap { $0.unavailableLibraries(appID: SteamLocator.titanfallAppID) }.map(\.path)
+            : []
+        for path in unavailableLibraries { Log.warn("steam", "Titanfall 2's Steam library \(path) isn't there (drive not mounted?)") }
         self.runners = runners
         umuRun = umu
         Log.ok("app", "Found \(found.count) Titanfall 2 install(s), \(runners.count) runner(s)")

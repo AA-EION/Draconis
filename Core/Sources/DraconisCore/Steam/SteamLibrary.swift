@@ -32,6 +32,19 @@ public struct SteamInstall: Hashable, Sendable {
         return result
     }
 
+    /// Libraries that list `appID` but aren't there: a drive that isn't mounted.
+    public func unavailableLibraries(appID: String) -> [URL] {
+        guard let vdf = VDF.load(steamapps.appendingPathComponent("libraryfolders.vdf"))
+                ?? VDF.load(root.appendingPathComponent("config/libraryfolders.vdf")),
+              let folders = vdf["libraryfolders"] ?? vdf["LibraryFolders"]
+        else { return [] }
+        return folders.entries.compactMap { _, entry in
+            guard let path = entry["path"]?.string, entry["apps"]?[appID] != nil else { return nil }
+            let url = translate(URL(fileURLWithPath: path, isDirectory: true))
+            return FileManager.default.fileExists(atPath: url.appendingPathComponent("steamapps").path) ? nil : url
+        }
+    }
+
     /// Flatpak Steam records its own in-sandbox home path for the default library.
     func translate(_ url: URL) -> URL {
         guard kind == .flatpak else { return url }

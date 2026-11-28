@@ -18,6 +18,22 @@ import Testing
         #expect(VDF.parse("\"a\" { \"b\" ") == nil)
     }
 
+    // A second drive that isn't mounted: Steam still lists its library and apps.
+    @Test(.enabled(if: !isWindows)) func reportsUnmountedLibraryWithTitanfall() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root.appendingPathComponent("steamapps"), withIntermediateDirectories: true)
+        try """
+        "libraryfolders" {
+            "0" { "path" "\(root.path)" "apps" { "228980" "1" } }
+            "1" { "path" "/media/nobody/DATA/SteamLibrary" "apps" { "1237970" "52000000000" } }
+            "2" { "path" "/media/nobody/OTHER" "apps" { "620" "1" } }
+        }
+        """.write(to: root.appendingPathComponent("steamapps/libraryfolders.vdf"), atomically: true, encoding: .utf8)
+        let missing = SteamInstall(root: root, kind: .native).unavailableLibraries(appID: "1237970")
+        #expect(missing.map(\.path) == ["/media/nobody/DATA/SteamLibrary"])
+    }
+
     // Steam roots on Windows come from the registry, not the home folder.
     @Test(.enabled(if: !isWindows)) func findsTitanfallAndCompatTool() throws {
         let fm = FileManager.default

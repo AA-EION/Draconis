@@ -113,6 +113,7 @@ pub struct State {
     pub selected_runner: Option<String>,
     pub needs_runner: bool,
     pub umu_path: Option<String>,
+    pub unavailable_libraries: Vec<String>,
     pub scanning: bool,
     pub latest_northstar: Option<String>,
     pub northstar_up_to_date: bool,

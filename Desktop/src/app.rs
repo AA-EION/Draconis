@@ -525,6 +525,17 @@ impl App {
     fn setup(&mut self, ui: &mut Ui, state: &State) {
         let sender = self.sender();
         let mut open = false;
+        if let Some(library) = state.unavailable_libraries.first() {
+            widgets::card(ui, "unmounted", Tint::Strong, 22.0, 22.0, |ui| {
+                ui.spacing_mut().item_spacing.y = 14.0;
+                ui.label(RichText::new("Titanfall 2's drive isn't connected").font(theme::title(16.0)).color(theme::PRIMARY));
+                widgets::label(ui, &format!("Steam has Titanfall 2 in the library at {library}, but that folder isn't there. Mount the drive (open it in Files), then Rescan."), 13.0, theme::TERTIARY);
+                if Button::new(if state.scanning { "Scanning…" } else { "Rescan" }).icon("arrow-clockwise").prominent().pad(vec2(14.0, 8.0)).show(ui, &mut self.icons).clicked() {
+                    sender.cmd("rescan");
+                }
+            });
+            return;
+        }
         widgets::card(ui, "setup", Tint::Strong, 22.0, 22.0, |ui| {
             ui.spacing_mut().item_spacing.y = 14.0;
             ui.label(RichText::new("Set up Titanfall 2").font(theme::title(16.0)).color(theme::PRIMARY));

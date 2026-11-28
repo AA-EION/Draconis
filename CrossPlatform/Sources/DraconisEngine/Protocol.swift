@@ -98,6 +98,7 @@ struct EngineState: Codable, Equatable {
     var selectedRunner: String?
     var needsRunner: Bool
     var umuPath: String?
+    var unavailableLibraries: [String]
     var scanning: Bool
     var latestNorthstar: String?
     var northstarUpToDate: Bool
@@ -154,7 +155,7 @@ extension AppModel {
             runners: runners.map { RunnerInfo(id: $0.id, title: $0.title) },
             selectedRunner: selectedRunner?.id,
             needsRunner: needsRunner,
-            umuPath: umuRun?.path,
+            umuPath: umuRun?.path, unavailableLibraries: unavailableLibraries,
             scanning: scanning,
             latestNorthstar: latestRelease?.tagName,
             northstarUpToDate: northstarUpToDate,

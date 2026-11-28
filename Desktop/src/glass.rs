@@ -50,6 +50,7 @@ impl Layer {
     /// Apply this frame's records: add new glass, move or restyle the rest,
     /// drop what wasn't laid out.
     pub fn sync(&mut self) {
+        self.scene.appearance.dark = !crate::theme::is_light();
         let frame = FRAME.with(|f| std::mem::take(&mut *f.borrow_mut()));
         let mut seen = HashMap::with_capacity(frame.len());
         for (id, spec) in frame {

@@ -25,14 +25,14 @@ impl Section {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tab { General, Runner, Advanced, About }
+pub enum Tab { General, Appearance, Runner, Advanced, About }
 
 impl Tab {
     fn title(self) -> &'static str {
-        match self { Tab::General => "General", Tab::Runner => "Runner", Tab::Advanced => "Advanced", Tab::About => "About" }
+        match self { Tab::General => "General", Tab::Appearance => "Appearance", Tab::Runner => "Runner", Tab::Advanced => "Advanced", Tab::About => "About" }
     }
     fn icon(self) -> &'static str {
-        match self { Tab::General => "gear-six", Tab::Runner => "wine", Tab::Advanced => "terminal-window", Tab::About => "info" }
+        match self { Tab::General => "gear-six", Tab::Appearance => "palette", Tab::Runner => "wine", Tab::Advanced => "terminal-window", Tab::About => "info" }
     }
 }
 
@@ -63,6 +63,28 @@ struct Prefs {
     show_console: bool,
     hide_deprecated: bool,
     hide_nsfw: bool,
+    look: LookPref,
+    theme: ThemePref,
+}
+
+/// Settings → Appearance → Look.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum LookPref {
+    #[default]
+    Glass,
+    Solid,
+    Capture,
+}
+
+/// Settings → Appearance → Theme.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum ThemePref {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 /// Draconis's data folder, as the engine's `CorePaths` has it.
@@ -151,6 +173,10 @@ pub struct App {
     asked_mods: bool,
     asked_servers: bool,
     thumbs: Remote2,
+    /// Whether the desktop blurs behind the main window, once it's known.
+    pub blur: Option<bool>,
+    /// Whether screen capture is running, or why it isn't.
+    pub capture_status: Option<Result<(), String>>,
 }
 
 fn text(s: &str, size: f32, color: Color32) -> RichText {
@@ -201,7 +227,17 @@ impl App {
             asked_mods: false,
             asked_servers: false,
             thumbs: Remote2::default(),
+            blur: None,
+            capture_status: None,
         }
+    }
+
+    pub fn look(&self) -> LookPref {
+        self.prefs.look
+    }
+
+    pub fn theme(&self) -> ThemePref {
+        self.prefs.theme
     }
 
     /// Snapshots: show the Console row like the macOS look test does.
@@ -288,9 +324,9 @@ impl App {
     fn icon_button(&mut self, ui: &mut Ui, id: &str, rect: Rect, icon: &str) -> bool {
         let r = ui.interact(rect, ui.scope_id().with(id), Sense::click());
         if r.hovered() {
-            ui.painter().rect_filled(rect, 6.0, Color32::from_white_alpha(18));
+            ui.painter().rect_filled(rect, 6.0, theme::fg(18));
         }
-        self.icons.paint(ui, icon, Rect::from_center_size(rect.center(), egui::Vec2::splat(17.0)), Color32::from_white_alpha(220));
+        self.icons.paint(ui, icon, Rect::from_center_size(rect.center(), egui::Vec2::splat(17.0)), theme::fg(220));
         r.clicked()
     }
 
@@ -315,7 +351,7 @@ impl App {
                     None => {
                         ui.horizontal(|ui| {
                             ui.add(egui::Spinner::new());
-                            ui.label(text("Starting…", 13.0, theme::SECONDARY));
+                            ui.label(text("Starting…", 13.0, theme::secondary()));
                         });
                     }
                 });
@@ -328,7 +364,7 @@ impl App {
         let header = |ui: &mut Ui, title: &str| {
             ui.horizontal(|ui| {
                 ui.add_space(4.0);
-                widgets::stencil(ui, title, 11.0, theme::STENCIL);
+                widgets::stencil(ui, title, 11.0, theme::stencil());
             });
             ui.add_space(5.0);
         };
@@ -357,7 +393,7 @@ impl App {
             Some(_) => {
                 ui.horizontal(|ui| {
                     ui.add_space(4.0);
-                    ui.label(text("No Titanfall 2 found", 11.0, theme::FAINT));
+                    ui.label(text("No Titanfall 2 found", 11.0, theme::faint()));
                 });
             }
             None => {}
@@ -417,15 +453,15 @@ impl App {
                     }
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(widgets::tracked("DRACONIS", theme::hero(48.0), theme::PRIMARY, 8.0));
-                        ui.label(RichText::new(format!("Titanfall 2 + Northstar launcher for {}.", state.os)).font(theme::title(16.0)).color(Color32::from_white_alpha(199)));
+                        ui.label(widgets::tracked("DRACONIS", theme::hero(48.0), theme::primary(), 8.0));
+                        ui.label(RichText::new(format!("Titanfall 2 + Northstar launcher for {}.", state.os)).font(theme::title(16.0)).color(theme::fg(199)));
                         if let Some(game) = &game {
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 let icon = if game.kind == "steam" { "steam-logo" } else { "wine" };
-                                widgets::icon(ui, &mut self.icons, icon, 12.0, Color32::from_white_alpha(184));
-                                ui.label(text(&format!("Titanfall 2 — {}", game.name), 12.0, Color32::from_white_alpha(184)));
+                                widgets::icon(ui, &mut self.icons, icon, 12.0, theme::fg(184));
+                                ui.label(text(&format!("Titanfall 2 — {}", game.name), 12.0, theme::fg(184)));
                             });
                         }
                     });
@@ -441,9 +477,9 @@ impl App {
                 widgets::card(ui, "progress", Tint::Regular, 18.0, 16.0, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     ui.horizontal(|ui| {
-                        widgets::stencil(ui, state.tool_busy.as_deref().unwrap_or("Northstar"), 11.0, theme::STENCIL);
+                        widgets::stencil(ui, state.tool_busy.as_deref().unwrap_or("Northstar"), 11.0, theme::stencil());
                         if let Some(detail) = progress.and_then(|p| p.detail.as_ref()) {
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.label(text(detail, 12.0, theme::TERTIARY)); });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.label(text(detail, 12.0, theme::tertiary())); });
                         }
                     });
                     widgets::progress(ui, progress.map(|p| p.fraction).filter(|f| *f >= 0.0));
@@ -454,7 +490,7 @@ impl App {
                 widgets::card(ui, "error", Tint::Error, 14.0, 14.0, |ui| {
                     ui.horizontal(|ui| {
                         widgets::icon(ui, &mut self.icons, "warning-octagon", 16.0, theme::ERROR);
-                        ui.allocate_ui(vec2(ui.available_width() - 90.0, 0.0), |ui| { widgets::label(ui, error, 13.0, theme::PRIMARY); });
+                        ui.allocate_ui(vec2(ui.available_width() - 90.0, 0.0), |ui| { widgets::label(ui, error, 13.0, theme::primary()); });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if Button::new("Dismiss").show(ui, &mut self.icons).clicked() { sender.cmd("dismissError"); }
                         });
@@ -466,7 +502,7 @@ impl App {
                 let page = state.releases_page.clone();
                 widgets::card(ui, "update", Tint::Medium, 18.0, 16.0, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(text(&format!("Draconis {version} is available."), 13.0, theme::PRIMARY));
+                        ui.label(text(&format!("Draconis {version} is available."), 13.0, theme::primary()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if Button::new("Download").icon("download-simple").show(ui, &mut self.icons).clicked() { let _ = open::that(&page); }
                         });
@@ -476,11 +512,11 @@ impl App {
             if state.launching || state.game_running {
                 widgets::card(ui, "launching", Tint::Medium, 18.0, 16.0, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    widgets::stencil(ui, if state.launching { "Launching" } else { "Running" }, 11.0, theme::STENCIL);
+                    widgets::stencil(ui, if state.launching { "Launching" } else { "Running" }, 11.0, theme::stencil());
                     ui.horizontal(|ui| {
                         if state.launching { ui.add(egui::Spinner::new().size(14.0)); }
                         let message = if state.launching { state.status.clone().unwrap_or_else(|| "Starting…".into()) } else { "Titanfall 2 is running. Launch is available again once it closes.".into() };
-                        ui.label(text(&message, 13.0, theme::TERTIARY));
+                        ui.label(text(&message, 13.0, theme::tertiary()));
                     });
                 });
             }
@@ -488,8 +524,8 @@ impl App {
                 let mut open = false;
                 widgets::card(ui, "runner-notice", Tint::Strong, 22.0, 22.0, |ui| {
                     ui.spacing_mut().item_spacing.y = 14.0;
-                    ui.label(RichText::new("Pick a runner").font(theme::title(16.0)).color(theme::PRIMARY));
-                    widgets::label(ui, "This copy runs through Wine or Proton. Pick one, or download GE-Proton, in Settings → Runner.", 13.0, theme::TERTIARY);
+                    ui.label(RichText::new("Pick a runner").font(theme::title(16.0)).color(theme::primary()));
+                    widgets::label(ui, "This copy runs through Wine or Proton. Pick one, or download GE-Proton, in Settings → Runner.", 13.0, theme::tertiary());
                     open = Button::new("Open Settings").icon("gear-six").prominent().pad(vec2(14.0, 8.0)).show(ui, &mut self.icons).clicked();
                 });
                 if open {
@@ -528,8 +564,8 @@ impl App {
         if let Some(library) = state.unavailable_libraries.first() {
             widgets::card(ui, "unmounted", Tint::Strong, 22.0, 22.0, |ui| {
                 ui.spacing_mut().item_spacing.y = 14.0;
-                ui.label(RichText::new("Titanfall 2's drive isn't connected").font(theme::title(16.0)).color(theme::PRIMARY));
-                widgets::label(ui, &format!("Steam has Titanfall 2 in the library at {library}, but that folder isn't there. Mount the drive (open it in Files), then Rescan."), 13.0, theme::TERTIARY);
+                ui.label(RichText::new("Titanfall 2's drive isn't connected").font(theme::title(16.0)).color(theme::primary()));
+                widgets::label(ui, &format!("Steam has Titanfall 2 in the library at {library}, but that folder isn't there. Mount the drive (open it in Files), then Rescan."), 13.0, theme::tertiary());
                 if Button::new(if state.scanning { "Scanning…" } else { "Rescan" }).icon("arrow-clockwise").prominent().pad(vec2(14.0, 8.0)).show(ui, &mut self.icons).clicked() {
                     sender.cmd("rescan");
                 }
@@ -538,9 +574,9 @@ impl App {
         }
         widgets::card(ui, "setup", Tint::Strong, 22.0, 22.0, |ui| {
             ui.spacing_mut().item_spacing.y = 14.0;
-            ui.label(RichText::new("Set up Titanfall 2").font(theme::title(16.0)).color(theme::PRIMARY));
+            ui.label(RichText::new("Set up Titanfall 2").font(theme::title(16.0)).color(theme::primary()));
             let prefix = if state.os == "Windows" { "" } else { ", or create a Wine prefix with the EA app" };
-            widgets::label(ui, &format!("Draconis didn't find Titanfall 2.\n\n1. Install it with Steam, the EA app or Epic.\n2. Or open Settings to add its folder{prefix}.\n3. When the game is detected, Draconis takes over launching it."), 13.0, theme::TERTIARY);
+            widgets::label(ui, &format!("Draconis didn't find Titanfall 2.\n\n1. Install it with Steam, the EA app or Epic.\n2. Or open Settings to add its folder{prefix}.\n3. When the game is detected, Draconis takes over launching it."), 13.0, theme::tertiary());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 open = Button::new("Open Settings").icon("gear-six").prominent().pad(vec2(14.0, 8.0)).show(ui, &mut self.icons).clicked();
@@ -563,7 +599,7 @@ impl App {
             ui.horizontal(|ui| {
                 let seg_width = 2.0 * 150.0;
                 ui.add_space(((ui.available_width() - seg_width - 50.0) / 2.0).max(0.0));
-                ui.label(text("Mode", 13.0, theme::PRIMARY));
+                ui.label(text("Mode", 13.0, theme::primary()));
                 ui.add_space(4.0);
                 widgets::segmented(ui, "mode", &[(Mode::Northstar, "Northstar"), (Mode::Vanilla, "Titanfall 2 (vanilla)")], mode);
             });
@@ -604,22 +640,22 @@ impl App {
             ui.spacing_mut().item_spacing.y = 12.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                widgets::icon(ui, icons, "eyeglasses", 14.0, theme::STENCIL);
-                widgets::stencil(ui, "Virtual reality", 11.0, theme::STENCIL);
+                widgets::icon(ui, icons, "eyeglasses", 14.0, theme::stencil());
+                widgets::stencil(ui, "Virtual reality", 11.0, theme::stencil());
                 if let Some(version) = &vr.installed_version {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.label(text(&version.to_string(), 12.0, theme::FAINT)); });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.label(text(&version.to_string(), 12.0, theme::faint())); });
                 }
             });
             if !vr.supported {
-                widgets::label(ui, "On Linux, VR works with the Steam copy of Titanfall 2 for now.", 13.0, theme::TERTIARY);
+                widgets::label(ui, "On Linux, VR works with the Steam copy of Titanfall 2 for now.", 13.0, theme::tertiary());
             } else if vr.busy {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0));
-                    ui.label(text(vr.phase.as_deref().unwrap_or("Working…"), 13.0, theme::TERTIARY));
+                    ui.label(text(vr.phase.as_deref().unwrap_or("Working…"), 13.0, theme::tertiary()));
                 });
                 if let Some(progress) = vr.progress { widgets::progress(ui, Some(progress)); }
             } else if vr.installed_version.is_none() {
-                widgets::label(ui, "CircuitLord's Titanfall 2 VR mod plays the campaign in VR through OpenXR. It installs into its own TF2VR profile, so the normal game and your Northstar stay as they are. About 180 MB to download, plus 3 GB of game files built on your PC.", 13.0, theme::TERTIARY);
+                widgets::label(ui, "CircuitLord's Titanfall 2 VR mod plays the campaign in VR through OpenXR. It installs into its own TF2VR profile, so the normal game and your Northstar stay as they are. About 180 MB to download, plus 3 GB of game files built on your PC.", 13.0, theme::tertiary());
                 if Button::new("Install VR mod").icon("download-simple").prominent().pad(vec2(14.0, 8.0)).show(ui, icons).clicked() {
                     sender.cmd("installVR");
                 }
@@ -627,13 +663,13 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let running = vr.steam_vr_running || vr.other_runtime.is_some();
-                    widgets::icon(ui, icons, if running { "check-circle" } else { "warning" }, 14.0, if running { theme::PRIMARY } else { theme::FAINT });
+                    widgets::icon(ui, icons, if running { "check-circle" } else { "warning" }, 14.0, if running { theme::primary() } else { theme::faint() });
                     let runtime = if !vr.checked { "Checking for a VR runtime…".to_owned() }
                         else if vr.steam_vr_running { "SteamVR is running.".into() }
                         else if let Some(other) = &vr.other_runtime { format!("{other} is running.") }
                         else if let Some(active) = &vr.active_runtime { format!("No VR runtime is running. The active OpenXR runtime is {active}.") }
                         else { "No VR runtime is running.".into() };
-                    ui.label(text(&runtime, 13.0, theme::TERTIARY));
+                    ui.label(text(&runtime, 13.0, theme::tertiary()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if Button::new("Check again").icon("arrow-clockwise").show(ui, icons).clicked() { sender.cmd("refreshVR"); }
                         if vr.steam_vr_installed && !vr.steam_vr_running && Button::new("Start SteamVR").icon("play").show(ui, icons).clicked() { sender.cmd("startSteamVR"); }
@@ -663,7 +699,7 @@ impl App {
             } else {
                 runtime.to_owned()
             };
-            widgets::label(ui, &help, 12.0, theme::FAINT);
+            widgets::label(ui, &help, 12.0, theme::faint());
         });
     }
 
@@ -718,24 +754,24 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 if self.mods_tab == ModsTab::Browse {
-                    ui.label(text("Sort", 11.0, theme::PRIMARY));
+                    ui.label(text("Sort", 11.0, theme::primary()));
                     let sorts: Vec<(String, String)> = Sort::ALL.iter().map(|s| (s.title().to_owned(), s.title().to_owned())).collect();
                     let mut sort = self.sort;
                     widgets::menu_picker(ui, &mut self.icons, "sort", None, self.sort.title(), &sorts, |key| sort = Sort::ALL.into_iter().find(|s| s.title() == key).unwrap_or(sort));
                     self.sort = sort;
                     ui.add_space(8.0);
-                    ui.label(text("Category", 11.0, theme::PRIMARY));
+                    ui.label(text("Category", 11.0, theme::primary()));
                     let options: Vec<(String, String)> = categories.iter().map(|c| (c.clone(), c.clone())).collect();
                     let mut category = self.category.clone();
                     widgets::menu_picker(ui, &mut self.icons, "category", None, &self.category, &options, |key| category = key.to_owned());
                     self.category = category;
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        widgets::stencil(ui, &format!("{} mods", packages.len()), 11.0, theme::STENCIL);
+                        widgets::stencil(ui, &format!("{} mods", packages.len()), 11.0, theme::stencil());
                         if widgets::checkbox(ui, "Hide NSFW", self.prefs.hide_nsfw).clicked() { self.prefs.hide_nsfw ^= true; prefs_changed = true; }
                         if widgets::checkbox(ui, "Hide deprecated", self.prefs.hide_deprecated).clicked() { self.prefs.hide_deprecated ^= true; prefs_changed = true; }
                     });
                 } else {
-                    widgets::stencil(ui, &format!("{} installed", state.installed_mods.len()), 11.0, theme::STENCIL);
+                    widgets::stencil(ui, &format!("{} installed", state.installed_mods.len()), 11.0, theme::stencil());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if Button::new("Install from zip…").icon("folder-simple-plus").show(ui, &mut self.icons).clicked() {
                             let sender = sender.clone();
@@ -745,7 +781,7 @@ impl App {
                                 }
                             });
                         }
-                        ui.label(text("Drop a .zip here to install a local mod", 11.0, theme::FAINT));
+                        ui.label(text("Drop a .zip here to install a local mod", 11.0, theme::faint()));
                     });
                 }
             });
@@ -756,8 +792,8 @@ impl App {
                 if packages.is_empty() {
                     ui.add_space(40.0);
                     ui.vertical_centered(|ui| {
-                        if state.mods_loading { ui.add(egui::Spinner::new()); ui.label(text("Fetching Thunderstore…", 13.0, theme::SECONDARY)); }
-                        else { ui.label(text("No mods found.", 13.0, theme::SECONDARY)); }
+                        if state.mods_loading { ui.add(egui::Spinner::new()); ui.label(text("Fetching Thunderstore…", 13.0, theme::secondary())); }
+                        else { ui.label(text("No mods found.", 13.0, theme::secondary())); }
                     });
                     return;
                 }
@@ -778,10 +814,10 @@ impl App {
                     if state.installed_mods.is_empty() {
                         ui.add_space(40.0);
                         ui.vertical_centered(|ui| {
-                            widgets::icon(ui, &mut self.icons, "puzzle-piece", 22.0, theme::SECONDARY);
+                            widgets::icon(ui, &mut self.icons, "puzzle-piece", 22.0, theme::secondary());
                             let place = state.selected().map(|g| g.name.clone()).unwrap_or_else(|| "this game".into());
-                            ui.label(text(&format!("No mods installed in {place}."), 13.0, theme::SECONDARY));
-                            ui.label(text("Browse Thunderstore above, or drop a .zip anywhere on this window.", 11.0, theme::FAINT));
+                            ui.label(text(&format!("No mods installed in {place}."), 13.0, theme::secondary()));
+                            ui.label(text("Browse Thunderstore above, or drop a .zip anywhere on this window.", 11.0, theme::faint()));
                         });
                     }
                     for m in &state.installed_mods {
@@ -793,14 +829,14 @@ impl App {
                                         ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = 2.0;
                                             ui.horizontal(|ui| {
-                                                ui.label(RichText::new(&m.name).font(theme::title(15.0)).color(theme::PRIMARY));
+                                                ui.label(RichText::new(&m.name).font(theme::title(15.0)).color(theme::primary()));
                                                 if state.installed_packages.iter().any(|p| p.ends_with(&m.name)) { chip(ui, "PACKAGE", Tint::Dark); }
                                             });
-                                            ui.label(text(&m.version, 11.0, theme::SECONDARY));
+                                            ui.label(text(&m.version, 11.0, theme::secondary()));
                                         });
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                             let (r, more) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-                                            self.icons.paint(ui, "dots-three-circle", Rect::from_center_size(r.center(), egui::Vec2::splat(18.0)), theme::SECONDARY);
+                                            self.icons.paint(ui, "dots-three-circle", Rect::from_center_size(r.center(), egui::Vec2::splat(18.0)), theme::secondary());
                                             egui::Popup::menu(&more).show(|ui| {
                                                 if ui.button("Uninstall").clicked() { sender.send(json!({ "cmd": "uninstallMod", "id": m.id })); }
                                             });
@@ -829,7 +865,7 @@ impl App {
                 let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
                 match &thumb {
                     Some(t) => { egui::Image::new(t).corner_radius(12).paint_at(ui, rect); }
-                    None => { ui.painter().rect_filled(rect, 12.0, Color32::from_white_alpha(25)); }
+                    None => { ui.painter().rect_filled(rect, 12.0, theme::fg(25)); }
                 }
                 let right = 96.0;
                 ui.allocate_ui(vec2(ui.available_width() - right, 64.0), |ui| {
@@ -837,24 +873,24 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            ui.label(RichText::new(&p.name).font(theme::title(16.0)).color(theme::PRIMARY));
-                            ui.label(text(&format!("by {}", p.owner), 11.0, theme::SECONDARY));
+                            ui.label(RichText::new(&p.name).font(theme::title(16.0)).color(theme::primary()));
+                            ui.label(text(&format!("by {}", p.owner), 11.0, theme::secondary()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if p.pinned { chip(ui, "PINNED", Tint::Selected); }
                                 if p.deprecated { chip(ui, "DEPRECATED", Tint::Error); }
                             });
                         });
-                        ui.add(egui::Label::new(text(&p.description, 12.0, theme::SECONDARY)).truncate());
+                        ui.add(egui::Label::new(text(&p.description, 12.0, theme::secondary())).truncate());
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             for c in p.categories.iter().take(4) { chip(ui, c, Tint::Medium); }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 3.0;
-                                ui.label(text(&p.rating.to_string(), 10.0, theme::SECONDARY));
-                                widgets::icon(ui, &mut self.icons, "star", 10.0, theme::SECONDARY);
+                                ui.label(text(&p.rating.to_string(), 10.0, theme::secondary()));
+                                widgets::icon(ui, &mut self.icons, "star", 10.0, theme::secondary());
                                 ui.add_space(6.0);
-                                ui.label(text(&count(p.downloads), 10.0, theme::SECONDARY));
-                                widgets::icon(ui, &mut self.icons, "arrow-circle-down", 10.0, theme::SECONDARY);
+                                ui.label(text(&count(p.downloads), 10.0, theme::secondary()));
+                                widgets::icon(ui, &mut self.icons, "arrow-circle-down", 10.0, theme::secondary());
                             });
                         });
                     });
@@ -869,7 +905,7 @@ impl App {
                         sender.send(json!({ "cmd": "installMod", "id": p.full_name }));
                     }
                     if let Some(page) = &p.page {
-                        let link = ui.add(egui::Label::new(text("Page", 11.0, theme::SECONDARY)).sense(Sense::click()));
+                        let link = ui.add(egui::Label::new(text("Page", 11.0, theme::secondary())).sense(Sense::click()));
                         if link.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { let _ = open::that(page); }
                     }
                 });
@@ -898,7 +934,7 @@ impl App {
                     sender.cmd("refreshServers");
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    widgets::stencil(ui, &format!("{} servers", servers.len()), 11.0, theme::STENCIL);
+                    widgets::stencil(ui, &format!("{} servers", servers.len()), 11.0, theme::stencil());
                 });
             });
         });
@@ -906,8 +942,8 @@ impl App {
             if servers.is_empty() {
                 ui.add_space(40.0);
                 ui.vertical_centered(|ui| {
-                    if state.servers_loading { ui.add(egui::Spinner::new()); ui.label(text("Querying masterserver…", 13.0, theme::SECONDARY)); }
-                    else { ui.label(text("No servers.", 13.0, theme::SECONDARY)); }
+                    if state.servers_loading { ui.add(egui::Spinner::new()); ui.label(text("Querying masterserver…", 13.0, theme::secondary())); }
+                    else { ui.label(text("No servers.", 13.0, theme::secondary())); }
                 });
                 return;
             }
@@ -932,15 +968,15 @@ impl App {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
                         ui.horizontal(|ui| {
-                            if server.password { widgets::icon(ui, &mut self.icons, "lock-simple", 12.0, theme::SECONDARY); }
-                            ui.add(egui::Label::new(RichText::new(&server.name).font(theme::title(15.0)).color(theme::PRIMARY)).truncate());
+                            if server.password { widgets::icon(ui, &mut self.icons, "lock-simple", 12.0, theme::secondary()); }
+                            ui.add(egui::Label::new(RichText::new(&server.name).font(theme::title(15.0)).color(theme::primary())).truncate());
                         });
-                        ui.add(egui::Label::new(text(&server.description, 12.0, theme::SECONDARY)).truncate());
+                        ui.add(egui::Label::new(text(&server.description, 12.0, theme::secondary())).truncate());
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             let mut meta = |ui: &mut Ui, icon: &str, value: &str| {
-                                widgets::icon(ui, &mut self.icons, icon, 10.0, theme::SECONDARY);
-                                ui.label(text(value, 10.0, theme::SECONDARY));
+                                widgets::icon(ui, &mut self.icons, icon, 10.0, theme::secondary());
+                                ui.label(text(value, 10.0, theme::secondary()));
                                 ui.add_space(8.0);
                             };
                             meta(ui, "map-trifold", &server.map);
@@ -951,8 +987,8 @@ impl App {
                 });
                 ui.with_layout(Layout::top_down(Align::Max), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.label(RichText::new(format!("{} / {}", server.players, server.max_players)).font(theme::title(22.0)).color(theme::PRIMARY));
-                    widgets::stencil(ui, "Players", 9.0, theme::STENCIL);
+                    ui.label(RichText::new(format!("{} / {}", server.players, server.max_players)).font(theme::title(22.0)).color(theme::primary()));
+                    widgets::stencil(ui, "Players", 9.0, theme::stencil());
                 });
             });
         });
@@ -968,7 +1004,7 @@ impl App {
         region(ui, head, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                widgets::stencil(ui, "Console", 12.0, theme::STENCIL);
+                widgets::stencil(ui, "Console", 12.0, theme::stencil());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if Button::new("Clear").icon("trash").show(ui, &mut self.icons).clicked() { clear = true; }
                     if Button::new("Copy").icon("copy").show(ui, &mut self.icons).clicked() {
@@ -997,7 +1033,7 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let mono = |s: &str, size: f32, c: Color32| RichText::new(s).monospace().size(size).color(c);
                         let cell = |ui: &mut Ui, width: f32, label: egui::Label| { ui.allocate_ui_with_layout(vec2(width, 14.0), Layout::left_to_right(Align::Center), |ui| { ui.set_width(width); ui.add(label) }); };
-                        cell(ui, 64.0, egui::Label::new(mono(&clock(line.time), 10.0, theme::FAINT)));
+                        cell(ui, 64.0, egui::Label::new(mono(&clock(line.time), 10.0, theme::faint())));
                         let (icon, color) = match line.level.as_str() {
                             "error" => ("warning-octagon", theme::ERROR),
                             "warn" => ("warning", Color32::from_rgb(255, 204, 0)),
@@ -1005,8 +1041,8 @@ impl App {
                             _ => ("info", Color32::from_rgb(10, 132, 255)),
                         };
                         widgets::icon(ui, &mut self.icons, icon, 11.0, color);
-                        cell(ui, 130.0, egui::Label::new(mono(&line.scope, 10.0, theme::SECONDARY)).truncate());
-                        ui.add(egui::Label::new(mono(&line.message, 11.0, theme::PRIMARY)).truncate());
+                        cell(ui, 130.0, egui::Label::new(mono(&line.scope, 10.0, theme::secondary())).truncate());
+                        ui.add(egui::Label::new(mono(&line.message, 11.0, theme::primary())).truncate());
                     });
                 }
             });
@@ -1025,15 +1061,15 @@ impl App {
         let bar = ui.interact(Rect::from_min_size(full.min, vec2(full.width(), 86.0)), ui.scope_id().with("settings-bar"), Sense::click_and_drag());
         if bar.drag_started() { self.actions.push(Action::DragSettings); }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) { self.actions.push(Action::CloseSettings); }
-        ui.painter().rect_filled(full, egui::CornerRadius::same(crate::backdrop::CORNER as u8), Color32::from_rgb(30, 30, 30));
+        ui.painter().rect_filled(full, egui::CornerRadius::same(crate::backdrop::CORNER as u8), theme::window_fill());
         ui.painter().hline(full.x_range(), full.min.y + 86.0, egui::Stroke::new(1.0, Color32::from_black_alpha(140)));
         if let Some(b) = widgets::traffic_lights(ui, full.min + vec2(20.0, 20.0), true) {
             self.actions.push(match b { WindowButton::Close => Action::CloseSettings, _ => Action::MinimizeSettings });
         }
         let windows = remote.state.as_ref().is_some_and(|s| s.os == "Windows");
-        let tabs: Vec<Tab> = [Tab::General, Tab::Runner, Tab::Advanced, Tab::About].into_iter().filter(|t| !(windows && *t == Tab::Runner)).collect();
-        let title = ui.painter().layout_no_wrap(self.tab.title().into(), theme::body(13.0).clone(), theme::PRIMARY);
-        ui.painter().galley(pos2(full.center().x - title.size().x / 2.0, full.min.y + 13.0), title, theme::PRIMARY);
+        let tabs: Vec<Tab> = [Tab::General, Tab::Appearance, Tab::Runner, Tab::Advanced, Tab::About].into_iter().filter(|t| !(windows && *t == Tab::Runner)).collect();
+        let title = ui.painter().layout_no_wrap(self.tab.title().into(), theme::body(13.0).clone(), theme::primary());
+        ui.painter().galley(pos2(full.center().x - title.size().x / 2.0, full.min.y + 13.0), title, theme::primary());
         let tab_w = 62.0;
         let start = full.center().x - tab_w * tabs.len() as f32 / 2.0;
         for (i, tab) in tabs.iter().enumerate() {
@@ -1041,9 +1077,9 @@ impl App {
             let resp = ui.interact(r, ui.scope_id().with(("tab", i)), Sense::click());
             let selected = self.tab == *tab;
             if selected || resp.hovered() {
-                ui.painter().rect_filled(r, 8.0, Color32::from_white_alpha(if selected { 26 } else { 12 }));
+                ui.painter().rect_filled(r, 8.0, theme::fg(if selected { 26 } else { 12 }));
             }
-            let color = if selected { Color32::from_rgb(10, 132, 255) } else { theme::SECONDARY };
+            let color = if selected { Color32::from_rgb(10, 132, 255) } else { theme::secondary() };
             self.icons.paint(ui, tab.icon(), Rect::from_center_size(pos2(r.center().x, r.min.y + 15.0), egui::Vec2::splat(20.0)), color);
             let g = ui.painter().layout_no_wrap(tab.title().into(), theme::body(11.0), color);
             ui.painter().galley(pos2(r.center().x - g.size().x / 2.0, r.min.y + 29.0), g, color);
@@ -1064,6 +1100,7 @@ impl App {
                             Tab::Runner => self.runner_tab(ui, state),
                             Tab::Advanced => self.advanced_tab(ui, state),
                             Tab::About => self.about_tab(ui, state),
+                            Tab::Appearance => self.appearance_tab(ui),
                         }
                     });
                 });
@@ -1078,12 +1115,12 @@ impl App {
         let icons = &mut self.icons;
         group(ui, |ui| {
             let selected = state.selected();
-            form_row(ui, "Active game", |ui| { ui.label(text(selected.map_or("None", |g| g.name.as_str()), 13.0, theme::PRIMARY).strong()); });
+            form_row(ui, "Active game", |ui| { ui.label(text(selected.map_or("None", |g| g.name.as_str()), 13.0, theme::primary()).strong()); });
             if let Some(game) = selected {
                 separator(ui);
-                form_row(ui, "Titanfall 2", |ui| { ui.add(egui::Label::new(text(&game.root, 12.0, theme::PRIMARY)).truncate()); });
+                form_row(ui, "Titanfall 2", |ui| { ui.add(egui::Label::new(text(&game.root, 12.0, theme::primary())).truncate()); });
                 separator(ui);
-                form_row(ui, "Northstar", |ui| { ui.label(text(game.northstar_version.as_deref().unwrap_or("Not installed"), 13.0, theme::PRIMARY).strong()); });
+                form_row(ui, "Northstar", |ui| { ui.label(text(game.northstar_version.as_deref().unwrap_or("Not installed"), 13.0, theme::primary()).strong()); });
             }
         });
         group(ui, |ui| {
@@ -1116,7 +1153,7 @@ impl App {
                 "Draconis finds Steam, EA app and Epic copies, and folders you add."
             } else {
                 "Draconis finds Steam copies (native, Flatpak, Snap), EA app and Epic copies in Draconis or Heroic prefixes, and folders you add."
-            }, 11.0, theme::FAINT));
+            }, 11.0, theme::faint()));
         });
         let mut prefs_changed = false;
         group(ui, |ui| {
@@ -1138,16 +1175,64 @@ impl App {
         });
     }
 
+    fn appearance_tab(&mut self, ui: &mut Ui) {
+        let mut changed = false;
+        let blur_note = match self.blur {
+            Some(true) => "Your desktop blurs what's behind the window, as on macOS.",
+            Some(false) => "Your desktop can't blur behind windows (GNOME 51+ and KDE Plasma can), so less shows through and the glass is frosted instead.",
+            None => "See-through, like macOS.",
+        };
+        let capture_note = match &self.capture_status {
+            Some(Ok(())) => "Running: the glass blurs and bends a capture of your screen.".to_owned(),
+            Some(Err(why)) => why.clone(),
+            None => "Draconis captures the screen behind its window so the glass can blur and bend it, as on macOS. Your desktop asks permission the first time and shows its screen-sharing indicator while Draconis is open.".to_owned(),
+        };
+        group(ui, |ui| {
+            ui.label(RichText::new("Look").font(theme::title(15.0)).color(theme::primary()));
+            let options = [
+                (LookPref::Glass, "Liquid Glass", blur_note.to_owned()),
+                (LookPref::Solid, "Solid", "An opaque background, nothing shows through. The most readable.".to_owned()),
+                (LookPref::Capture, "Liquid Glass with screen capture (experimental)", capture_note),
+            ];
+            for (i, (value, title, note)) in options.into_iter().enumerate() {
+                if i > 0 { separator(ui); }
+                if radio_row(ui, title, &note, self.prefs.look == value) && self.prefs.look != value {
+                    self.prefs.look = value;
+                    changed = true;
+                }
+            }
+        });
+        group(ui, |ui| {
+            form_row(ui, "Theme", |ui| {
+                let titles = [(ThemePref::System, "Follow system"), (ThemePref::Light, "Light"), (ThemePref::Dark, "Dark")];
+                let options: Vec<(String, String)> = titles.iter().map(|(_, t)| (t.to_string(), t.to_string())).collect();
+                let current = titles.iter().find(|(v, _)| *v == self.prefs.theme).map_or("Follow system", |(_, t)| t);
+                let mut picked = self.prefs.theme;
+                widgets::menu_picker(ui, &mut self.icons, "theme", None, current, &options, |key| {
+                    picked = titles.iter().find(|(_, t)| *t == key).map_or(picked, |(v, _)| *v);
+                });
+                if picked != self.prefs.theme {
+                    self.prefs.theme = picked;
+                    changed = true;
+                }
+            });
+            ui.label(text("Light and dark follow your system's preference unless you pick one here. Text keeps at least 4.5:1 contrast in Solid.", 11.0, theme::faint()));
+        });
+        if changed {
+            self.save_prefs();
+        }
+    }
+
     fn runner_tab(&mut self, ui: &mut Ui, state: &State) {
         let sender = self.sender();
         let busy = state.tool_busy.is_some();
         let icons = &mut self.icons;
         group(ui, |ui| {
-            ui.label(text("Steam copies run with the Proton you pick in Steam. Copies in a Wine prefix run with the runner below; Proton goes through umu-launcher.", 12.0, theme::SECONDARY));
+            ui.label(text("Steam copies run with the Proton you pick in Steam. Copies in a Wine prefix run with the runner below; Proton goes through umu-launcher.", 12.0, theme::secondary()));
             separator(ui);
             form_row(ui, "Runner", |ui| {
                 if state.runners.is_empty() {
-                    ui.label(text("None found", 13.0, theme::FAINT));
+                    ui.label(text("None found", 13.0, theme::faint()));
                 } else {
                     let options: Vec<(String, String)> = state.runners.iter().map(|r| (r.id.clone(), r.title.clone())).collect();
                     let current = state.runners.iter().find(|r| Some(&r.id) == state.selected_runner.as_ref()).map(|r| r.title.clone()).unwrap_or_else(|| "Choose…".into());
@@ -1157,7 +1242,7 @@ impl App {
             separator(ui);
             form_row(ui, "umu-launcher", |ui| {
                 match &state.umu_path {
-                    Some(path) => { ui.add(egui::Label::new(text(path, 12.0, theme::PRIMARY)).truncate()); }
+                    Some(path) => { ui.add(egui::Label::new(text(path, 12.0, theme::primary())).truncate()); }
                     None => {
                         if Button::new("Install").icon("download-simple").enabled(!busy).show(ui, icons).clicked() { sender.cmd("installUmu"); }
                     }
@@ -1169,14 +1254,14 @@ impl App {
             });
             if let Some(tool) = &state.tool_busy {
                 separator(ui);
-                ui.label(text(tool, 12.0, theme::PRIMARY));
+                ui.label(text(tool, 12.0, theme::primary()));
                 widgets::progress(ui, state.tool_progress.as_ref().map(|p| p.fraction).filter(|f| *f >= 0.0));
-                if let Some(detail) = state.tool_progress.as_ref().and_then(|p| p.detail.as_ref()) { ui.label(text(detail, 11.0, theme::FAINT)); }
+                if let Some(detail) = state.tool_progress.as_ref().and_then(|p| p.detail.as_ref()) { ui.label(text(detail, 11.0, theme::faint())); }
             }
         });
         group(ui, |ui| {
-            ui.label(RichText::new("EA app / Epic copy").font(theme::title(15.0)).color(theme::PRIMARY));
-            ui.label(text("No Steam? Draconis can make its own Wine prefix (in its data folder, never ~/.wine) and install the EA app there. Sign in, install Titanfall 2 from the EA app, then Rescan. Epic owners: link your Epic account in the EA app.", 12.0, theme::SECONDARY));
+            ui.label(RichText::new("EA app / Epic copy").font(theme::title(15.0)).color(theme::primary()));
+            ui.label(text("No Steam? Draconis can make its own Wine prefix (in its data folder, never ~/.wine) and install the EA app there. Sign in, install Titanfall 2 from the EA app, then Rescan. Epic owners: link your Epic account in the EA app.", 12.0, theme::secondary()));
             let enabled = !busy && state.selected_runner.is_some();
             if Button::new("Create prefix with the EA app").icon("folder-simple-plus").enabled(enabled).show(ui, icons).clicked() { sender.cmd("createPrefix"); }
         });
@@ -1184,17 +1269,17 @@ impl App {
 
     fn advanced_tab(&mut self, ui: &mut Ui, state: &State) {
         group(ui, |ui| {
-            ui.label(RichText::new("Crash reports").font(theme::title(15.0)).color(theme::PRIMARY));
+            ui.label(RichText::new("Crash reports").font(theme::title(15.0)).color(theme::primary()));
             let message = match &state.last_crash_report {
                 Some(crash) => format!("Last crash report: {crash}. Attach it to a bug report."),
                 None => "Draconis writes a report here if it crashes. Attach it to a bug report.".into(),
             };
-            ui.label(text(&message, 12.0, theme::SECONDARY));
+            ui.label(text(&message, 12.0, theme::secondary()));
             if Button::new("Open crash reports").icon("folder-simple").show(ui, &mut self.icons).clicked() { let _ = open::that(&state.crash_folder); }
         });
         group(ui, |ui| {
-            ui.label(RichText::new("Logs").font(theme::title(15.0)).color(theme::PRIMARY));
-            ui.label(text(&format!("{}/Logs/draconis.log", state.data_folder), 12.0, theme::SECONDARY));
+            ui.label(RichText::new("Logs").font(theme::title(15.0)).color(theme::primary()));
+            ui.label(text(&format!("{}/Logs/draconis.log", state.data_folder), 12.0, theme::secondary()));
         });
     }
 
@@ -1204,9 +1289,9 @@ impl App {
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             if let Some(logo) = &logo { ui.add(egui::Image::new(logo).fit_to_exact_size(vec2(72.0, 72.0))); }
-            ui.label(widgets::tracked("DRACONIS", theme::hero(28.0), theme::PRIMARY, 4.0));
-            ui.label(text(&format!("Version {}", state.version), 12.0, theme::SECONDARY));
-            ui.label(text(&format!("Open-source Titanfall 2 + Northstar launcher for {}.", state.os), 13.0, theme::PRIMARY));
+            ui.label(widgets::tracked("DRACONIS", theme::hero(28.0), theme::primary(), 4.0));
+            ui.label(text(&format!("Version {}", state.version), 12.0, theme::secondary()));
+            ui.label(text(&format!("Open-source Titanfall 2 + Northstar launcher for {}.", state.os), 13.0, theme::primary()));
         });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
@@ -1215,7 +1300,7 @@ impl App {
             if Button::new("Releases").icon("download-simple").width(w).show(ui, &mut self.icons).clicked() { let _ = open::that(&state.releases_page); }
             if Button::new("Check for Updates").icon("arrow-clockwise").width(w).show(ui, &mut self.icons).clicked() { sender.cmd("checkForUpdate"); }
         });
-        ui.label(text("Licensed under GPL-3.0-or-later. Uses liquid-rust, egui, wgpu and resvg (MIT/Apache-2.0), ZIPFoundation (MIT), swift-crypto (Apache-2.0), the Inter and Roboto Condensed fonts (SIL OFL 1.1) and Phosphor icons (MIT); see THIRD-PARTY-NOTICES.md. umu-launcher (GPL-3.0) and GE-Proton are downloaded only when you ask.", 11.0, theme::FAINT));
+        ui.label(text("Licensed under GPL-3.0-or-later. Uses liquid-rust, egui, wgpu and resvg (MIT/Apache-2.0), ZIPFoundation (MIT), swift-crypto (Apache-2.0), the Inter and Roboto Condensed fonts (SIL OFL 1.1) and Phosphor icons (MIT); see THIRD-PARTY-NOTICES.md. umu-launcher (GPL-3.0) and GE-Proton are downloaded only when you ask.", 11.0, theme::faint()));
     }
 }
 
@@ -1243,31 +1328,51 @@ fn chip(ui: &mut Ui, title: &str, tint: Tint) {
 
 /// A `Form(.grouped)` section.
 fn group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    egui::Frame::NONE.fill(Color32::from_rgb(40, 40, 42)).corner_radius(10).stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(14))).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+    egui::Frame::NONE.fill(theme::group_fill()).corner_radius(10).stroke(egui::Stroke::new(1.0, theme::fg(14))).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 10.0;
         add(ui);
     });
 }
 
+/// A radio choice with a title and an explanation under it.
+fn radio_row(ui: &mut Ui, title: &str, note: &str, selected: bool) -> bool {
+    let response = ui.horizontal(|ui| {
+        let (dot, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+        let c = dot.center();
+        if selected {
+            ui.painter().circle_filled(c, 8.0, Color32::from_rgb(10, 132, 255));
+            ui.painter().circle_filled(c, 3.0, Color32::WHITE);
+        } else {
+            ui.painter().circle_stroke(c, 7.5, egui::Stroke::new(1.0, theme::fg(110)));
+        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(text(title, 13.0, theme::primary()));
+            ui.add(egui::Label::new(text(note, 11.0, theme::faint())).wrap());
+        });
+    }).response;
+    ui.interact(response.rect, ui.scope_id().with(("radio", title)), Sense::click()).clicked()
+}
+
 fn form_row(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.set_min_height(24.0);
-        ui.label(text(label, 13.0, theme::SECONDARY));
+        ui.label(text(label, 13.0, theme::secondary()));
         ui.with_layout(Layout::right_to_left(Align::Center), value);
     });
 }
 
 fn separator(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0, Color32::from_white_alpha(18)));
+    ui.painter().hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0, theme::fg(18)));
 }
 
 fn link_row(ui: &mut Ui, icons: &mut Icons, icon: &str, title: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-    if response.hovered() { ui.painter().rect_filled(rect.expand2(vec2(6.0, 0.0)), 6.0, Color32::from_white_alpha(10)); }
-    icons.paint(ui, icon, Rect::from_center_size(pos2(rect.min.x + 12.0, rect.center().y), egui::Vec2::splat(15.0)), theme::PRIMARY);
-    let g = ui.painter().layout_no_wrap(title.to_owned(), theme::body(13.0), theme::PRIMARY);
-    ui.painter().galley(pos2(rect.min.x + 30.0, rect.center().y - g.size().y / 2.0), g, theme::PRIMARY);
+    if response.hovered() { ui.painter().rect_filled(rect.expand2(vec2(6.0, 0.0)), 6.0, theme::fg(10)); }
+    icons.paint(ui, icon, Rect::from_center_size(pos2(rect.min.x + 12.0, rect.center().y), egui::Vec2::splat(15.0)), theme::primary());
+    let g = ui.painter().layout_no_wrap(title.to_owned(), theme::body(13.0), theme::primary());
+    ui.painter().galley(pos2(rect.min.x + 30.0, rect.center().y - g.size().y / 2.0), g, theme::primary());
     response.clicked()
 }

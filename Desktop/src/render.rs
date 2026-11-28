@@ -106,7 +106,8 @@ impl Painter {
             cache: None,
         });
         Self {
-            egui: egui_wgpu::Renderer::new(device, OFFSCREEN, egui_wgpu::RendererOptions::default()),
+            // egui blends in gamma space, as it's designed to: a non-sRGB view of the same frame.
+            egui: egui_wgpu::Renderer::new(device, wgpu::TextureFormat::Rgba8Unorm, egui_wgpu::RendererOptions::default()),
             combine,
             layout,
             passes: None,
@@ -169,11 +170,12 @@ impl Painter {
             let content = pass.content.create_view(&Default::default());
             let frame = pass.frame.create_view(&Default::default());
             pass.glass.render(device, queue, &mut encoder, &Frame { content: &content, target: &frame, size, scale, content_changed: changed }, &layer.scene);
+            let gamma = raw(&pass.frame);
             let mut labels = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("labels"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &frame,
+                        view: &gamma,
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },

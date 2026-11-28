@@ -9,9 +9,11 @@
 
 mod app;
 mod backdrop;
+mod blur;
 mod engine;
 mod glass;
 mod render;
+mod system;
 mod theme;
 mod widgets;
 
@@ -111,13 +113,21 @@ fn snapshot(out: &str, size: (u32, u32), page: &str, desktop: Option<image::Rgba
     let mut app = App::new(resources(), engine::Engine::sample());
     app.show_console(true);
     let settings = page == "settings";
+    if std::env::args().any(|a| a == "--appearance") { app.tab = app::Tab::Appearance; }
     if let Some(section) = app::Section::ALL.into_iter().find(|s| format!("{s:?}").eq_ignore_ascii_case(page)) {
         app.section = section;
     }
     let screen = desktop.as_ref().map_or(size, |d| d.dimensions());
     let origin = at.unwrap_or(((screen.0 as i32 - size.0 as i32) / 2, (screen.1 as i32 - size.1 as i32) / 2));
     let mut painter = render::Painter::new(&device, format);
-    let (black, grey) = backdrop::content(size, 1.0, (!settings).then(|| app::sidebar_panel(size.1 as f32)), settings);
+    let light = args_light();
+    theme::set_light(light);
+    let look = match std::env::args().skip_while(|a| a != "--look").nth(1).as_deref() {
+        Some("solid") => backdrop::Look::Solid,
+        Some("frosted") => backdrop::Look::SeeThrough { blurred: false },
+        _ => backdrop::Look::SeeThrough { blurred: true },
+    };
+    let (black, grey) = backdrop::content(size, 1.0, (!settings).then(|| app::sidebar_panel(size.1 as f32)), (!settings).then_some(look), light);
     painter.set_content(&device, &queue, size, &black, &grey);
     let mut layer = glass::Layer::new();
     let input = || egui::RawInput {
@@ -153,6 +163,10 @@ fn snapshot(out: &str, size: (u32, u32), page: &str, desktop: Option<image::Rgba
     }
     image.save(out).expect("write PNG");
     println!("wrote {out} ({})", adapter.get_info().name);
+}
+
+fn args_light() -> bool {
+    std::env::args().any(|a| a == "--light")
 }
 
 fn read_back(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture, size: (u32, u32)) -> image::RgbaImage {
@@ -196,7 +210,10 @@ struct View {
     layer: glass::Layer,
     last: std::time::Instant,
     cursor: PhysicalPosition<f64>,
-    placed: Option<((u32, u32), bool)>,
+    placed: Option<((u32, u32), bool, Option<backdrop::Look>, bool)>,
+    blur: Option<blur::Blur>,
+    blurred: bool,
+    light: Option<bool>,
 }
 
 #[derive(Default)]
@@ -268,7 +285,17 @@ impl Shell {
         if self.app.is_none() {
             let repaint = ctx.clone();
             self.app = Some(App::new(resources(), engine::Engine::start(move || repaint.request_repaint())));
+            let repaint = ctx.clone();
+            system::watch(move || repaint.request_repaint());
         }
+        let (blur, blurred) = match kind {
+            Kind::Main => {
+                let (blur, blurred) = blur::Blur::request(&window);
+                if let Some(app) = self.app.as_mut() { app.blur = Some(blurred); }
+                (Some(blur), blurred)
+            }
+            Kind::Settings => (None, false),
+        };
         self.views.push(View {
             kind,
             window,
@@ -281,6 +308,9 @@ impl Shell {
             last: std::time::Instant::now(),
             cursor: PhysicalPosition::new(0.0, 0.0),
             placed: None,
+            blur,
+            blurred,
+            light: None,
         });
     }
 
@@ -361,6 +391,7 @@ impl ApplicationHandler for Shell {
             }
             WindowEvent::Focused(focused) if view.kind == Kind::Main => app.focused = focused,
             WindowEvent::Resized(size) => {
+                if let Some(blur) = view.blur.as_mut() { blur.resize(&view.window); }
                 view.config.width = size.width.max(1);
                 view.config.height = size.height.max(1);
                 view.surface.configure(&gpu.device, &view.config);
@@ -384,22 +415,39 @@ impl ApplicationHandler for Shell {
 }
 
 impl View {
-    /// Rebuild the backdrops when the window changed size.
-    fn place(&mut self, gpu: &Gpu, sidebar: bool) {
+    /// Rebuild the backdrops when the window, the look or the theme changed.
+    fn place(&mut self, gpu: &Gpu, sidebar: bool, look: Option<backdrop::Look>, light: bool) {
         let size = (self.config.width, self.config.height);
-        if self.placed == Some((size, sidebar)) && self.painter.has_content(size) {
+        let key = (size, sidebar, look, light);
+        if self.placed == Some(key) && self.painter.has_content(size) {
             return;
         }
-        self.placed = Some((size, sidebar));
+        self.placed = Some(key);
         let scale = self.window.scale_factor() as f32;
-        let main = self.kind == Kind::Main;
-        let panel = (main && sidebar).then(|| app::sidebar_panel(size.1 as f32 / scale));
-        let (black, grey) = backdrop::content(size, scale, panel, !main);
+        let panel = (look.is_some() && sidebar).then(|| app::sidebar_panel(size.1 as f32 / scale));
+        let (black, grey) = backdrop::content(size, scale, panel, look, light);
         self.painter.set_content(&gpu.device, &gpu.queue, size, &black, &grey);
     }
 
     fn frame(&mut self, gpu: &Gpu, app: &mut App) {
-        self.place(gpu, !app.sidebar_hidden);
+        let light = match app.theme() {
+            app::ThemePref::Light => true,
+            app::ThemePref::Dark => false,
+            app::ThemePref::System => system::prefers_dark().is_some_and(|dark| !dark),
+        };
+        theme::set_light(light);
+        if self.light != Some(light) {
+            self.light = Some(light);
+            let mut visuals = if light { egui::Visuals::light() } else { egui::Visuals::dark() };
+            visuals.selection.bg_fill = egui::Color32::from_rgb(10, 132, 255);
+            self.ctx.set_visuals(visuals);
+        }
+        let look = (self.kind == Kind::Main).then(|| match app.look() {
+            app::LookPref::Glass => backdrop::Look::SeeThrough { blurred: self.blurred },
+            app::LookPref::Solid => backdrop::Look::Solid,
+            app::LookPref::Capture => backdrop::Look::Captured,
+        });
+        self.place(gpu, !app.sidebar_hidden, look, light);
         let input = self.input.take_egui_input(&self.window);
         let kind = self.kind;
         let output = self.ctx.run_ui(input, |ui| if kind == Kind::Main { app.ui(ui) } else { app.settings_ui(ui) });

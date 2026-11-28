@@ -113,7 +113,7 @@ impl<'a> Button<'a> {
         let radius = (rect.height() * 0.2).clamp(6.0, 10.0);
         glass::place(response.id, rect, radius, tint, 1);
         if self.enabled && response.hovered() {
-            ui.painter().rect_filled(rect, radius, Color32::from_white_alpha(if self.prominent { 30 } else { 14 }));
+            ui.painter().rect_filled(rect, radius, theme::fg(if self.prominent { 30 } else { 14 }));
         }
         let mut x = rect.center().x - content.x / 2.0;
         if let Some(name) = self.icon {
@@ -129,7 +129,7 @@ impl<'a> Button<'a> {
 /// `StatusPill`: snow-white when active, dark glass otherwise.
 pub fn status_pill(ui: &mut Ui, icons: &mut Icons, label: &str, value: &str, icon_name: &str, active: bool) {
     let tint = if active { Tint::Snow } else { Tint::Dark };
-    let (ink, faint) = if active { (Color32::BLACK, Color32::from_black_alpha(184)) } else { (Color32::WHITE, Color32::from_white_alpha(199)) };
+    let (ink, faint) = if active { (theme::INK, Color32::from_black_alpha(184)) } else { (theme::primary(), theme::fg(199)) };
     let inner = egui::Frame::NONE.inner_margin(14.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -147,7 +147,7 @@ pub fn status_pill(ui: &mut Ui, icons: &mut Icons, label: &str, value: &str, ico
 /// `.pickerStyle(.segmented)`: a small dark track with a light selected segment.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, id: &str, options: &[(T, &str)], selection: &mut T) -> Response {
     let font = theme::body(13.0);
-    let widths: Vec<f32> = options.iter().map(|(_, l)| ui.painter().layout_no_wrap((*l).to_owned(), font.clone(), Color32::WHITE).size().x + 26.0).collect();
+    let widths: Vec<f32> = options.iter().map(|(_, l)| ui.painter().layout_no_wrap((*l).to_owned(), font.clone(), theme::primary()).size().x + 26.0).collect();
     let width = widths.iter().copied().fold(0.0, f32::max) * options.len() as f32 + 4.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
     glass::place(ui.scope_id().with(id), rect, 7.0, Tint::Button, 1);
@@ -163,7 +163,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, id: &str, options: &[(T, &str
         if segment.clicked() {
             *selection = *value;
         }
-        let color = if selected { Color32::BLACK } else { Color32::WHITE };
+        let color = if selected { theme::INK } else { theme::primary() };
         let galley = ui.painter().layout_no_wrap((*label).to_owned(), font.clone(), color);
         ui.painter().galley(r.center() - galley.size() / 2.0, galley, color);
     }
@@ -176,28 +176,29 @@ pub fn sidebar_item(ui: &mut Ui, icons: &mut Icons, icon_name: &str, title: &str
     if selected {
         glass::place(response.id, rect, 8.0, Tint::Selected, 1);
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 8.0, Color32::from_white_alpha(12));
+        ui.painter().rect_filled(rect, 8.0, theme::fg(12));
     }
-    icons.paint(ui, icon_name, Rect::from_center_size(pos2(rect.min.x + 19.0, rect.center().y), Vec2::splat(16.0)), Color32::WHITE);
-    let galley = ui.painter().layout_no_wrap(title.to_owned(), theme::title(14.0), Color32::WHITE);
-    ui.painter().galley(pos2(rect.min.x + 36.0, rect.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+    icons.paint(ui, icon_name, Rect::from_center_size(pos2(rect.min.x + 19.0, rect.center().y), Vec2::splat(16.0)), if selected { Tint::Selected.ink() } else { theme::primary() });
+    let ink = if selected { Tint::Selected.ink() } else { theme::primary() };
+    let galley = ui.painter().layout_no_wrap(title.to_owned(), theme::title(14.0), ink);
+    ui.painter().galley(pos2(rect.min.x + 36.0, rect.center().y - galley.size().y / 2.0), galley, ink);
     response
 }
 
 /// `.pickerStyle(.menu)`: a compact button showing the choice; the menu is egui's popup.
 pub fn menu_picker(ui: &mut Ui, icons: &mut Icons, id: &str, icon_name: Option<&str>, current: &str, options: &[(String, String)], mut pick: impl FnMut(&str)) {
     let font = theme::body(13.0);
-    let galley = ui.painter().layout_no_wrap(current.to_owned(), font, Color32::WHITE);
+    let galley = ui.painter().layout_no_wrap(current.to_owned(), font, theme::primary());
     let lead = if icon_name.is_some() { 18.0 } else { 0.0 };
     let width = (galley.size().x + lead + 40.0).max(if icon_name.is_some() { 0.0 } else { 64.0 }).min(ui.available_width());
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
     glass::place(response.id, rect, 6.0, Tint::Button, 1);
     if let Some(name) = icon_name {
-        icons.paint(ui, name, Rect::from_center_size(pos2(rect.min.x + 15.0, rect.center().y), Vec2::splat(14.0)), Color32::WHITE);
+        icons.paint(ui, name, Rect::from_center_size(pos2(rect.min.x + 15.0, rect.center().y), Vec2::splat(14.0)), theme::primary());
     }
     let text = Rect::from_min_max(pos2(rect.min.x + 8.0 + lead, rect.min.y), pos2(rect.max.x - 24.0, rect.max.y));
-    ui.painter().with_clip_rect(text).galley(pos2(text.min.x, rect.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
-    icons.paint(ui, "caret-up-down", Rect::from_center_size(pos2(rect.max.x - 13.0, rect.center().y), Vec2::splat(12.0)), Color32::WHITE);
+    ui.painter().with_clip_rect(text).galley(pos2(text.min.x, rect.center().y - galley.size().y / 2.0), galley, theme::primary());
+    icons.paint(ui, "caret-up-down", Rect::from_center_size(pos2(rect.max.x - 13.0, rect.center().y), Vec2::splat(12.0)), theme::primary());
     egui::Popup::menu(&response).id(ui.scope_id().with(id)).show(|ui| {
         ui.set_min_width(width.max(180.0));
         for (key, title) in options {
@@ -211,10 +212,10 @@ pub fn menu_picker(ui: &mut Ui, icons: &mut Icons, id: &str, icon_name: Option<&
 /// A status row in the sidebar's BACKEND section: a check when present.
 pub fn backend_row(ui: &mut Ui, icons: &mut Icons, icon_name: &str, title: &str, present: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 33.0), Sense::hover());
-    icons.paint(ui, icon_name, Rect::from_center_size(pos2(rect.min.x + 19.0, rect.center().y), Vec2::splat(15.0)), Color32::WHITE);
-    let galley = ui.painter().layout_no_wrap(title.to_owned(), theme::body(12.0), Color32::WHITE);
-    ui.painter().galley(pos2(rect.min.x + 36.0, rect.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
-    let (name, color) = if present { ("check-circle", Color32::WHITE) } else { ("circle-dashed", Color32::from_white_alpha(90)) };
+    icons.paint(ui, icon_name, Rect::from_center_size(pos2(rect.min.x + 19.0, rect.center().y), Vec2::splat(15.0)), theme::primary());
+    let galley = ui.painter().layout_no_wrap(title.to_owned(), theme::body(12.0), theme::primary());
+    ui.painter().galley(pos2(rect.min.x + 36.0, rect.center().y - galley.size().y / 2.0), galley, theme::primary());
+    let (name, color) = if present { ("check-circle", theme::primary()) } else { ("circle-dashed", theme::fg(90)) };
     icons.paint(ui, name, Rect::from_center_size(pos2(rect.max.x - 14.0, rect.center().y), Vec2::splat(15.0)), color);
 }
 
@@ -222,7 +223,7 @@ pub fn backend_row(ui: &mut Ui, icons: &mut Icons, icon_name: &str, title: &str,
 pub fn toggle(ui: &mut Ui, on: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
     let t = ui.ctx().animate_bool(response.id, on);
-    let track = Color32::from_white_alpha(46).lerp_to_gamma(Color32::from_rgb(10, 132, 255), t);
+    let track = theme::fg(46).lerp_to_gamma(Color32::from_rgb(10, 132, 255), t);
     ui.painter().rect_filled(rect, 11.0, track);
     let knob = pos2(egui::lerp(rect.min.x + 11.0..=rect.max.x - 11.0, t), rect.center().y);
     ui.painter().circle_filled(knob + vec2(0.0, 0.5), 9.5, Color32::from_black_alpha(50));
@@ -232,7 +233,7 @@ pub fn toggle(ui: &mut Ui, on: bool) -> Response {
 
 /// A macOS checkbox with its label.
 pub fn checkbox(ui: &mut Ui, title: &str, on: bool) -> Response {
-    let galley = ui.painter().layout_no_wrap(title.to_owned(), theme::body(11.0), Color32::WHITE);
+    let galley = ui.painter().layout_no_wrap(title.to_owned(), theme::body(11.0), theme::primary());
     let (rect, response) = ui.allocate_exact_size(vec2(14.0 + 6.0 + galley.size().x, 16.0), Sense::click());
     let boxr = Rect::from_center_size(pos2(rect.min.x + 7.0, rect.center().y), Vec2::splat(14.0));
     if on {
@@ -240,9 +241,9 @@ pub fn checkbox(ui: &mut Ui, title: &str, on: bool) -> Response {
         let p = |x: f32, y: f32| pos2(boxr.min.x + x, boxr.min.y + y);
         ui.painter().line(vec![p(3.5, 7.2), p(6.0, 9.8), p(10.5, 4.2)], Stroke::new(1.8, Color32::WHITE));
     } else {
-        ui.painter().rect(boxr, 3.5, Color32::from_black_alpha(60), Stroke::new(1.0, Color32::from_white_alpha(110)), egui::StrokeKind::Inside);
+        ui.painter().rect(boxr, 3.5, Color32::from_black_alpha(60), Stroke::new(1.0, theme::fg(110)), egui::StrokeKind::Inside);
     }
-    ui.painter().galley(pos2(boxr.max.x + 6.0, rect.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+    ui.painter().galley(pos2(boxr.max.x + 6.0, rect.center().y - galley.size().y / 2.0), galley, theme::primary());
     response
 }
 
@@ -250,16 +251,16 @@ pub fn checkbox(ui: &mut Ui, title: &str, on: bool) -> Response {
 pub fn search(ui: &mut Ui, icons: &mut Icons, id: &str, hint: &str, text: &mut String, width: f32) -> Response {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
     glass::place(ui.make_persistent_id((id, "field")), rect, 99.0, Tint::Medium, 1);
-    icons.paint(ui, "magnifying-glass", Rect::from_center_size(pos2(rect.min.x + 20.0, rect.center().y), Vec2::splat(14.0)), theme::FAINT);
+    icons.paint(ui, "magnifying-glass", Rect::from_center_size(pos2(rect.min.x + 20.0, rect.center().y), Vec2::splat(14.0)), theme::faint());
     let inner = Rect::from_min_max(pos2(rect.min.x + 34.0, rect.min.y + 6.0), pos2(rect.max.x - 12.0, rect.max.y - 6.0));
     ui.put(
         inner,
         egui::TextEdit::singleline(text)
             .id_salt(id)
             .frame(egui::Frame::NONE)
-            .hint_text(egui::RichText::new(hint).color(theme::FAINT))
+            .hint_text(egui::RichText::new(hint).color(theme::faint()))
             .font(theme::body(13.0))
-            .text_color(theme::PRIMARY),
+            .text_color(theme::primary()),
     )
 }
 
@@ -267,7 +268,7 @@ pub fn search(ui: &mut Ui, icons: &mut Icons, id: &str, hint: &str, text: &mut S
 pub fn progress(ui: &mut Ui, fraction: Option<f64>) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, 2.5, Color32::from_white_alpha(30));
+    painter.rect_filled(rect, 2.5, theme::fg(30));
     let fill = match fraction {
         Some(f) => Rect::from_min_size(rect.min, vec2(rect.width() * f.clamp(0.0, 1.0) as f32, rect.height())),
         None => {
@@ -296,7 +297,7 @@ pub fn traffic_lights(ui: &mut Ui, origin: Pos2, focused: bool) -> Option<Window
     for (i, (kind, fill, rim)) in buttons.into_iter().enumerate() {
         let c = origin + vec2(23.0 * i as f32, 0.0);
         let r = ui.interact(Rect::from_center_size(c, Vec2::splat(14.0)), ui.scope_id().with(("traffic", i)), Sense::click());
-        let (fill, rim) = if focused || hovered { (fill, rim) } else { (Color32::from_white_alpha(40), Color32::from_white_alpha(20)) };
+        let (fill, rim) = if focused || hovered { (fill, rim) } else { (theme::fg(40), theme::fg(20)) };
         ui.painter().circle(c, 6.5, fill, Stroke::new(0.5, rim));
         if hovered {
             let ink = Color32::from_black_alpha(150);
@@ -322,5 +323,5 @@ pub fn traffic_lights(ui: &mut Ui, origin: Pos2, focused: bool) -> Option<Window
 
 /// The window's 1 pt light rim (macOS draws it over the content).
 pub fn window_rim(ui: &Ui, rect: Rect) {
-    ui.painter().rect_stroke(rect.shrink(0.5), CornerRadius::same(crate::backdrop::CORNER as u8), Stroke::new(1.0, Color32::from_white_alpha(38)), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(rect.shrink(0.5), CornerRadius::same(crate::backdrop::CORNER as u8), Stroke::new(1.0, theme::fg(38)), egui::StrokeKind::Inside);
 }

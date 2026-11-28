@@ -507,13 +507,18 @@ dependencies = [
  "liquid-rust",
  "open",
  "pollster",
+ "raw-window-handle",
  "resvg",
  "rfd",
  "serde",
  "serde_json",
  "ureq",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wgpu",
  "winit",
+ "x11rb",
 ]
 
 [[package]]

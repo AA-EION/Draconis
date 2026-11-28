@@ -4,19 +4,47 @@
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 use liquid_rust::{Color, Material, Shadow, Tone};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// macOS AccentColor (#D1D8DE).
 pub const ACCENT: Color = Color { r: 0.820, g: 0.847, b: 0.871, a: 1.0 };
 pub const ACCENT32: Color32 = Color32::from_rgb(209, 216, 222);
 pub const ERROR: Color32 = Color32::from_rgb(255, 105, 97);
 pub const OK: Color32 = Color32::from_rgb(52, 199, 89);
-pub const PRIMARY: Color32 = Color32::WHITE;
-/// `DraconisTheme.Text`: white at 0.88 / 0.80 / 0.75 / 0.65.
-pub const STENCIL: Color32 = Color32::from_rgba_premultiplied(224, 224, 224, 224);
-pub const SECONDARY: Color32 = Color32::from_rgba_premultiplied(204, 204, 204, 204);
-pub const TERTIARY: Color32 = Color32::from_rgba_premultiplied(191, 191, 191, 191);
-pub const FAINT: Color32 = Color32::from_rgba_premultiplied(166, 166, 166, 166);
 pub const INK: Color32 = Color32::BLACK;
+
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Switch the palette; the glass follows through `Layer::sync`.
+pub fn set_light(light: bool) {
+    LIGHT.store(light, Ordering::Relaxed);
+}
+
+pub fn is_light() -> bool {
+    LIGHT.load(Ordering::Relaxed)
+}
+
+/// The label colour at an opacity: white on dark, black on light (macOS label colours).
+pub fn fg(alpha: u8) -> Color32 {
+    if is_light() { Color32::from_black_alpha((alpha as f32 * 0.85) as u8) } else { Color32::from_white_alpha(alpha) }
+}
+
+/// `DraconisTheme.Text`: 1.0, 0.88 / 0.80 / 0.75 / 0.65. On light, black at 85 % of those,
+/// so the faintest text still has 4.5:1 contrast on the solid window (WCAG AA).
+pub fn primary() -> Color32 { fg(255) }
+pub fn stencil() -> Color32 { fg(224) }
+pub fn secondary() -> Color32 { fg(204) }
+pub fn tertiary() -> Color32 { fg(191) }
+pub fn faint() -> Color32 { fg(166) }
+
+/// The Settings window and its grouped rows (macOS window / control backgrounds).
+pub fn window_fill() -> Color32 {
+    if is_light() { Color32::from_rgb(236, 236, 236) } else { Color32::from_rgb(30, 30, 30) }
+}
+
+pub fn group_fill() -> Color32 {
+    if is_light() { Color32::from_rgb(250, 250, 250) } else { Color32::from_rgb(40, 40, 42) }
+}
 
 /// Glass surfaces. Card levels are `DraconisTheme.Card`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -46,6 +74,11 @@ fn light(luminance: f32, mix: f32) -> Tone {
     Tone { lift: 0.0, luminance, luminance_mix: mix, lighten: 0.0, darken_to: 1.0, darken: 0.0 }
 }
 
+/// Light glass over a light window: whiter cards, as in the macOS light appearance.
+fn whiten(amount: f32) -> Tone {
+    Tone { lift: 0.0, luminance: 0.0, luminance_mix: 0.0, lighten: amount, darken_to: 1.0, darken: 0.0 }
+}
+
 impl Tint {
     pub fn material(self) -> Material {
         let base = Material {
@@ -54,19 +87,19 @@ impl Tint {
             shadow: Shadow { offset_y: 4.0, blur: 14.0, opacity: 0.10 },
             ..Material::regular()
         };
-        let card = |accent: f32| Material { dark_tone: dark(0.03, 0.35), tint: Some(ACCENT.with_alpha(accent)), ..base };
+        let card = |accent: f32| Material { dark_tone: dark(0.03, 0.35), light_tone: whiten(0.55), tint: Some(ACCENT.with_alpha(accent)), ..base };
         match self {
-            Tint::Sidebar => Material { dark_tone: Tone::NONE, frost: 0.0, refraction: 0.3, shadow: Shadow { opacity: 0.0, ..base.shadow }, ..base },
+            Tint::Sidebar => Material { dark_tone: Tone::NONE, light_tone: Tone::NONE, frost: 0.0, refraction: 0.3, shadow: Shadow { opacity: 0.0, ..base.shadow }, ..base },
             Tint::Subtle => card(0.06),
             Tint::Regular => card(0.10),
             Tint::Medium => card(0.14),
             Tint::Strong => card(0.18),
-            Tint::Dark => Material { dark_tone: dark(0.0, 0.6), ..base },
-            Tint::Error => Material { dark_tone: dark(0.02, 0.4), tint: Some(Color::RED.with_alpha(0.15)), ..base },
-            Tint::Button => Material { dark_tone: dark(0.0, 0.72), depth: 10.0, shadow: Shadow { opacity: 0.0, ..base.shadow }, ..base },
-            Tint::Prominent => Material { dark_tone: light(0.58, 1.0), tint: Some(ACCENT.with_alpha(0.8)), depth: 10.0, ..base },
-            Tint::Snow => Material { dark_tone: light(0.9, 0.45), tint: Some(Color::WHITE.with_alpha(0.55)), depth: 14.0, ..base },
-            Tint::Selected => Material { dark_tone: light(0.56, 1.0), tint: Some(ACCENT.with_alpha(0.8)), depth: 8.0, shadow: Shadow { opacity: 0.0, ..base.shadow }, ..base },
+            Tint::Dark => Material { dark_tone: dark(0.0, 0.6), light_tone: whiten(0.3), ..base },
+            Tint::Error => Material { dark_tone: dark(0.02, 0.4), light_tone: whiten(0.5), tint: Some(Color::RED.with_alpha(0.15)), ..base },
+            Tint::Button => Material { dark_tone: dark(0.0, 0.72), light_tone: whiten(0.8), depth: 10.0, shadow: Shadow { opacity: 0.0, ..base.shadow }, ..base },
+            Tint::Prominent => Material { dark_tone: light(0.58, 1.0), light_tone: light(0.80, 1.0), tint: Some(ACCENT.with_alpha(0.8)), depth: 10.0, ..base },
+            Tint::Snow => Material { dark_tone: light(0.9, 0.45), light_tone: whiten(0.9), tint: Some(Color::WHITE.with_alpha(0.55)), depth: 14.0, ..base },
+            Tint::Selected => Material { dark_tone: light(0.56, 1.0), light_tone: light(0.80, 1.0), tint: Some(ACCENT.with_alpha(0.8)), depth: 8.0, shadow: Shadow { opacity: 0.0, ..base.shadow }, ..base },
         }
     }
 
@@ -74,8 +107,8 @@ impl Tint {
     pub fn ink(self) -> Color32 {
         match self {
             Tint::Prominent | Tint::Snow => INK,
-            Tint::Selected => PRIMARY,
-            _ => PRIMARY,
+            Tint::Selected if is_light() => INK,
+            _ => primary(),
         }
     }
 }

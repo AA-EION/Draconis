@@ -47,6 +47,11 @@ impl Layer {
         Self { scene, live: HashMap::new() }
     }
 
+    /// Where glass is drawn this frame, in points.
+    pub fn rects(&self) -> Vec<egui::Rect> {
+        self.live.values().map(|(_, spec)| spec.rect).collect()
+    }
+
     /// Apply this frame's records: add new glass, move or restyle the rest,
     /// drop what wasn't laid out.
     pub fn sync(&mut self) {

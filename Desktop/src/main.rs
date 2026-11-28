@@ -10,6 +10,7 @@
 mod app;
 mod backdrop;
 mod blur;
+mod capture;
 mod engine;
 mod glass;
 mod render;
@@ -125,10 +126,19 @@ fn snapshot(out: &str, size: (u32, u32), page: &str, desktop: Option<image::Rgba
     let look = match std::env::args().skip_while(|a| a != "--look").nth(1).as_deref() {
         Some("solid") => backdrop::Look::Solid,
         Some("frosted") => backdrop::Look::SeeThrough { blurred: false },
+        Some("captured") => backdrop::Look::Captured,
         _ => backdrop::Look::SeeThrough { blurred: true },
     };
     let (black, grey) = backdrop::content(size, 1.0, (!settings).then(|| app::sidebar_panel(size.1 as f32)), (!settings).then_some(look), light);
     painter.set_content(&device, &queue, size, &black, &grey);
+    if let (backdrop::Look::Captured, Some(desktop), false) = (look, &desktop, settings) {
+        let p = app::sidebar_panel(size.1 as f32);
+        let sidebar = [p.rect[0], p.rect[1], p.rect[0] + p.rect[2], p.rect[1] + p.rect[3]];
+        let layout = capture::Layout { size, scale: 1.0, covered: vec![], sidebar: Some(sidebar), light };
+        if let Some(b) = capture::preview(desktop, origin, &layout) {
+            painter.set_content(&device, &queue, b.size, &b.over_black, &b.over_grey);
+        }
+    }
     let mut layer = glass::Layer::new();
     let input = || egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32))),
@@ -214,6 +224,7 @@ struct View {
     blur: Option<blur::Blur>,
     blurred: bool,
     light: Option<bool>,
+    capture: Option<capture::Capture>,
 }
 
 #[derive(Default)]
@@ -311,6 +322,7 @@ impl Shell {
             blur,
             blurred,
             light: None,
+            capture: None,
         });
     }
 
@@ -429,6 +441,36 @@ impl View {
         self.painter.set_content(&gpu.device, &gpu.queue, size, &black, &grey);
     }
 
+    /// Screen capture look: start or stop the capture, tell it the layout, upload what it made.
+    fn captured(&mut self, gpu: &Gpu, app: &mut App, on: bool, light: bool) {
+        if !on {
+            if self.capture.take().is_some() {
+                self.placed = None;
+            }
+            return;
+        }
+        let capture = self.capture.get_or_insert_with(|| {
+            let window = self.window.clone();
+            let token = app::data_dir().unwrap_or_default().join("screencast-token");
+            capture::Capture::start(token, move || window.request_redraw())
+        });
+        let scale = self.window.scale_factor() as f32;
+        let size = (self.config.width, self.config.height);
+        let px = |r: egui::Rect| [r.min.x * scale, r.min.y * scale, r.max.x * scale, r.max.y * scale];
+        let sidebar = (!app.sidebar_hidden).then(|| {
+            let p = app::sidebar_panel(size.1 as f32 / scale);
+            [p.rect[0] * scale, p.rect[1] * scale, (p.rect[0] + p.rect[2]) * scale, (p.rect[1] + p.rect[3]) * scale]
+        });
+        let mut covered: Vec<[f32; 4]> = self.layer.rects().into_iter().map(px).collect();
+        covered.extend(sidebar);
+        covered.push([0.0, 0.0, 260.0 * scale, 52.0 * scale]);
+        capture.set_layout(capture::Layout { size, scale, covered, sidebar, light });
+        if let Some(b) = capture.take().filter(|b| b.size == size) {
+            self.painter.set_content(&gpu.device, &gpu.queue, b.size, &b.over_black, &b.over_grey);
+        }
+        app.capture_status = capture.status();
+    }
+
     fn frame(&mut self, gpu: &Gpu, app: &mut App) {
         let light = match app.theme() {
             app::ThemePref::Light => true,
@@ -448,6 +490,7 @@ impl View {
             app::LookPref::Capture => backdrop::Look::Captured,
         });
         self.place(gpu, !app.sidebar_hidden, look, light);
+        self.captured(gpu, app, look == Some(backdrop::Look::Captured), light);
         let input = self.input.take_egui_input(&self.window);
         let kind = self.kind;
         let output = self.ctx.run_ui(input, |ui| if kind == Kind::Main { app.ui(ui) } else { app.settings_ui(ui) });

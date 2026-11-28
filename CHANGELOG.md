@@ -12,6 +12,10 @@ All notable changes to Draconis are documented here.
   macOS layout (sidebar with Launcher / Game / Backend, traffic-light window
   buttons, Settings in its own window). Colours, sizes and blur were measured
   against the macOS app.
+- Settings → Appearance: Liquid Glass (see-through; blurred where the desktop
+  can blur behind windows: GNOME 51+, KDE), Solid (opaque, light and dark,
+  following the system), and Liquid Glass with screen capture (experimental:
+  real refraction and blur of what's behind, through the screen-sharing portal).
 - Mods: Thunderstore icons, categories, downloads and ratings, sort and
   category menus, hide deprecated/NSFW, and drop a .zip on the window to install it.
 - Console: level filter, autoscroll, copy. Turn it on in Settings → General.

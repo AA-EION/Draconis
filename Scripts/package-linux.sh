@@ -19,7 +19,7 @@ swift build -c release --package-path CrossPlatform --product draconis-engine
 BIN=$(swift build -c release --package-path CrossPlatform --show-bin-path)
 DRACONIS_VERSION="$VERSION" cargo build --release --locked --manifest-path Desktop/Cargo.toml
 
-# Payload shared by every format: the UI (Rust, links only libc; Vulkan,
+# Payload shared by every format: the UI (Rust, links libc and libpipewire; Vulkan,
 # Wayland/X11 and xkbcommon are loaded at runtime), its resources, and the
 # engine with its resource bundle and the Swift runtime it links (found
 # through rpath $ORIGIN). libcurl comes from the system.
@@ -79,7 +79,7 @@ Package: draconis
 Version: $VERSION
 Architecture: amd64
 Maintainer: AA-EION <noreply@github.com>
-Depends: libcurl4t64 | libcurl4, libxkbcommon0, libvulkan1 | libegl1, libxkbcommon-x11-0 | libwayland-client0
+Depends: libcurl4t64 | libcurl4, libpipewire-0.3-0t64 | libpipewire-0.3-0, libxkbcommon0, libvulkan1 | libegl1, libxkbcommon-x11-0 | libwayland-client0
 Recommends: mesa-vulkan-drivers, xdg-desktop-portal, steam | umu-launcher, cabextract
 Section: games
 Priority: optional
@@ -100,7 +100,7 @@ Release: 1
 Summary: Titanfall 2 and Northstar launcher
 License: GPL-3.0-or-later
 URL: https://github.com/AA-EION/Draconis
-Requires: libcurl, libxkbcommon, (vulkan-loader or libglvnd-egl)
+Requires: libcurl, pipewire-libs, libxkbcommon, (vulkan-loader or libglvnd-egl)
 Recommends: mesa-vulkan-drivers, xdg-desktop-portal, cabextract
 AutoReqProv: no
 %description

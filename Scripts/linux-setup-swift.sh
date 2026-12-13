@@ -3,6 +3,8 @@
 # local Linux builds). Swift goes to /opt/swift and onto GITHUB_PATH/PATH.
 set -euo pipefail
 VERSION="${SWIFT_VERSION:-6.4.3}"
+# Runner images list packages.microsoft.com, which sometimes answers 403; nothing here needs it.
+sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
 sudo apt-get update -q
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
   binutils libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev \

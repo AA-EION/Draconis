@@ -6,6 +6,35 @@ All notable changes to Draconis are documented here.
 
 ## [Unreleased]
 
+### Linux and Windows: new app, built to look like the macOS one
+- New interface: see-through Liquid Glass (the desktop and other windows show
+  through), with the
+  macOS layout (sidebar with Launcher / Game / Backend, traffic-light window
+  buttons, Settings in its own window). Colours, sizes and blur were measured
+  against the macOS app.
+- Settings → Appearance: Liquid Glass (see-through; blurred where the desktop
+  can blur behind windows: GNOME 51+, KDE), Solid (opaque, light and dark,
+  following the system), and Liquid Glass with screen capture (experimental:
+  real refraction and blur of what's behind, through the screen-sharing portal).
+- Mods: Thunderstore icons, categories, downloads and ratings, sort and
+  category menus, hide deprecated/NSFW, and drop a .zip on the window to install it.
+- Console: level filter, autoscroll, copy. Turn it on in Settings → General.
+- Under the hood: the interface is now Rust (egui, wgpu, liquid-rust) and the
+  logic a separate Swift process. GTK 4 and the Windows App SDK are no longer
+  needed; a Vulkan or OpenGL driver is.
+
+### VR: choose the runtime (Linux)
+- Settings → General → VR runtime: Automatic (default), SteamVR, WiVRn or Monado.
+  Automatic picks WiVRn when it's installed (recommended on NVIDIA, where
+  SteamVR's reprojection struggles), then SteamVR, then Monado. The VR card
+  says which runtime it uses and why.
+- WiVRn counts as ready only once a headset is connected (read over D-Bus),
+  not just because its server runs. "Launch in VR" starts WiVRn or Monado when
+  they're stopped and asks you to connect the headset, instead of failing.
+- VR launches apply WiVRn's recommended Steam options (environment variables
+  only; nothing from them is executed).
+- Draconis no longer offers a release as an update to a newer prerelease.
+
 ---
 
 ## [0.14.3] — 2026-11-27

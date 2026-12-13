@@ -62,12 +62,36 @@ WINEDLLOVERRIDES="wsock32=n,b" PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES=1 "<data
 (`$XDG_RUNTIME_DIR/monado_comp_ipc`, `$XDG_RUNTIME_DIR/wivrn/comp_ipc`) aren't, so for a VR launch
 the wrapper adds the ones that exist to `PRESSURE_VESSEL_FILESYSTEMS_RW` before Steam's container starts.
 
-"Launch in VR" (`VRRuntimeStatus.plan`): with no runtime running it starts SteamVR (`steam://run/250820`)
-and waits for it, unless the active OpenXR runtime is another one, which the player has to start. It
-then follows the wrapper's `launch.log` (EA app starting, signed in, VR launcher starting) and counts
-the game as started once `Titanfall2VRLauncher.exe` runs: Steam's own processes carry
-`Titanfall2.exe`'s path from the beginning. Steam's Play button starts the normal game. Steam rewrites `localconfig.vdf` when it quits, so
-Draconis closes Steam once before changing the options (backup: `localconfig.vdf.draconis-backup`).
+"Launch in VR" first makes sure the chosen runtime is up (`ensureVRRuntime`, below). It then follows
+the wrapper's `launch.log` (EA app starting, signed in, VR launcher starting) and counts the game as
+started once `Titanfall2VRLauncher.exe` runs: Steam's own processes carry `Titanfall2.exe`'s path from
+the beginning. Steam's Play button starts the normal game. Steam rewrites `localconfig.vdf` when it quits,
+so Draconis closes Steam once before changing the options (backup: `localconfig.vdf.draconis-backup`).
+
+### Runtimes
+
+Settings → General → VR runtime: **Automatic** (default), SteamVR, WiVRn or Monado. Each is a
+`VRRuntimeBackend` (`VRRuntime.swift`) that reports `notInstalled`, `stopped`, `waitingForHeadset` or
+`ready` and can start itself. `active_runtime.json` is only a tie-breaker hint; a manual choice always wins.
+
+- **Automatic** picks WiVRn when it's installed, else SteamVR, else Monado. On NVIDIA (PCI vendor
+  `0x10de` in `/sys/class/drm/card*/device/vendor`) WiVRn is marked recommended: it reprojects on the
+  headset, where SteamVR's reprojection struggles on Linux. The VR card says which runtime and why.
+- **WiVRn** is read over D-Bus (`busctl --user`, through `Spawner`, so it also works from Flatpak):
+  `io.github.wivrn.Server` at `/io/github/wivrn/Server`. `ready` means `HeadsetConnected` is true; a
+  reachable server with no headset is `waitingForHeadset`; no answer is `stopped`. Start: the user unit
+  `wivrn`, else `flatpak run io.github.wivrn.wivrn` (the dashboard starts the server), else
+  `wivrn-dashboard` / `wivrn-server`. Draconis then shows "Open WiVRn on your headset and connect to this
+  PC" and polls every 2 s for up to 3 minutes.
+- **SteamVR** is unchanged: started with `steam://run/250820`, ready once `vrserver`/`vrcompositor` run.
+- **Monado** is ready while `monado-service` runs; Draconis starts it only through a `monado` user unit.
+
+For a VR launch the wrapper reads WiVRn's `SteamCommand` property (the launch options WiVRn
+recommends) and applies only its `KEY=VALUE` pairs: keys must match `[A-Z_][A-Z0-9_]*`, values a
+plain path/number character set, and `LD_*`, `PATH`, `HOME`, `BASH_ENV` and similar are refused.
+Nothing in the string is executed. Its `PRESSURE_VESSEL_FILESYSTEMS_RW` paths are merged, without
+duplicates, with the sockets above. Without WiVRn the wrapper behaves as before. Both steps are logged
+to `launch.log`.
 
 Two Linux-only fixes, both from [MWGIH/TF2SteamFrame](https://github.com/MWGIH/TF2SteamFrame) (GPL-3.0):
 
@@ -82,13 +106,19 @@ Two Linux-only fixes, both from [MWGIH/TF2SteamFrame](https://github.com/MWGIH/T
   before each VR launch. The install checks for one of those tools before it starts; the deb and
   rpm recommend `cabextract`.
 
-Runtimes (the Play screen shows which one is running):
+Headsets:
 
 | Headset | Runtime | Notes |
 |---|---|---|
-| Meta Quest 3 / 2 / Pro | **SteamVR + Steam Link** (default) | Open Steam Link on the headset, connect to the PC |
-| Meta Quest, Pico | [WiVRn](https://github.com/WiVRn/WiVRn) | Open source streaming, no SteamVR. Proton 9+ |
+| Meta Quest, Pico | [WiVRn](https://github.com/WiVRn/WiVRn) (Automatic's first choice) | Open source streaming, no SteamVR. Proton 9+ |
+| Meta Quest 3 / 2 / Pro | SteamVR + Steam Link | Open Steam Link on the headset, connect to the PC |
 | Index, Vive, wired headsets | SteamVR, or [Monado](https://monado.freedesktop.org) (Lighthouse needs SteamVR's driver installed) | |
+
+**Tested (November 27, 2026):** Ubuntu, Steam copy on a second disk, Proton Experimental, SteamVR 2.18.4,
+Meta Quest 3 over Steam Link. SteamVR logs show the VR launcher connect as an OpenXR scene app, render
+1936×2068 per eye at 90 Hz and run for 38 minutes before closing normally. In one recorded stretch Steam
+Link's encoder took 16 ms per frame (over the 11.1 ms budget) and 39 % of frames arrived late; lowering
+Steam Link's resolution or refresh rate (72 Hz) is the first thing to try if it stutters.
 
 Not covered yet: non-Steam copies on Linux (EA app / Heroic prefixes). They would need umu-launcher
 with `PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES=1` and Proton's `Software\Wine\VR` registry keys

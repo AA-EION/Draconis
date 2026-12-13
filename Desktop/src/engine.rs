@@ -95,6 +95,14 @@ pub struct Vr {
     pub other_runtime: Option<String>,
     pub active_runtime: Option<String>,
     pub checked: bool,
+    /// Settings → VR runtime: automatic, steamvr, wivrn, monado.
+    pub runtime_preference: String,
+    /// The runtime a VR launch uses, why, and its state (notInstalled, stopped, waitingForHeadset, ready).
+    pub runtime: Option<String>,
+    pub runtime_reason: Option<String>,
+    pub runtime_recommended: bool,
+    pub runtime_state: Option<String>,
+    pub installed_runtimes: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -325,9 +333,14 @@ fn sample_state() -> State {
             supported: true,
             installed_version: Some("1.0.33".into()),
             latest_version: Some("1.0.33".into()),
-            steam_vr_running: true,
             steam_vr_installed: true,
             checked: true,
+            runtime_preference: "automatic".into(),
+            runtime: Some("WiVRn".into()),
+            runtime_reason: Some("WiVRn, recommended with NVIDIA: it reprojects on the headset, where SteamVR's reprojection struggles on Linux.".into()),
+            runtime_recommended: true,
+            runtime_state: Some("waitingForHeadset".into()),
+            installed_runtimes: vec!["SteamVR".into(), "WiVRn".into()],
             ..Default::default()
         },
         ..Default::default()

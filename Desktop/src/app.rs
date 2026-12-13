@@ -660,19 +660,23 @@ impl App {
                     sender.cmd("installVR");
                 }
             } else {
+                if let Some(reason) = &vr.runtime_reason {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if vr.runtime_recommended { chip(ui, "RECOMMENDED", Tint::Selected); }
+                        widgets::label(ui, reason, 13.0, if vr.runtime_recommended { theme::primary() } else { theme::tertiary() });
+                    });
+                }
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    let running = vr.steam_vr_running || vr.other_runtime.is_some();
-                    widgets::icon(ui, icons, if running { "check-circle" } else { "warning" }, 14.0, if running { theme::primary() } else { theme::faint() });
-                    let runtime = if !vr.checked { "Checking for a VR runtime…".to_owned() }
-                        else if vr.steam_vr_running { "SteamVR is running.".into() }
-                        else if let Some(other) = &vr.other_runtime { format!("{other} is running.") }
-                        else if let Some(active) = &vr.active_runtime { format!("No VR runtime is running. The active OpenXR runtime is {active}.") }
-                        else { "No VR runtime is running.".into() };
-                    ui.label(text(&runtime, 13.0, theme::tertiary()));
+                    let ready = vr.runtime_state.as_deref() == Some("ready") || vr.other_runtime.is_some();
+                    widgets::icon(ui, icons, if ready { "check-circle" } else { "warning" }, 14.0, if ready { theme::primary() } else { theme::faint() });
+                    ui.label(text(&runtime_line(vr), 13.0, theme::tertiary()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if Button::new("Check again").icon("arrow-clockwise").show(ui, icons).clicked() { sender.cmd("refreshVR"); }
-                        if vr.steam_vr_installed && !vr.steam_vr_running && Button::new("Start SteamVR").icon("play").show(ui, icons).clicked() { sender.cmd("startSteamVR"); }
+                        if let (Some(name), Some("stopped")) = (&vr.runtime, vr.runtime_state.as_deref()) {
+                            if Button::new(&format!("Start {name}")).icon("play").show(ui, icons).clicked() { sender.cmd("startVRRuntime"); }
+                        }
                     });
                 });
                 ui.horizontal(|ui| {
@@ -689,13 +693,14 @@ impl App {
                 });
             }
             if let Some(error) = &vr.error { widgets::label(ui, error, 13.0, theme::ERROR); }
-            let runtime = if windows {
-                "Meta Quest 3: open Steam Link on the headset and connect to this PC. Quest Link, Air Link and Virtual Desktop work too: start yours first."
-            } else {
-                "Meta Quest 3: open Steam Link on the headset and connect to this PC. WiVRn (Quest, Pico) and Monado work too: start yours first."
+            let runtime = match (windows, vr.runtime.as_deref()) {
+                (true, _) => "Meta Quest 3: open Steam Link on the headset and connect to this PC. Quest Link, Air Link and Virtual Desktop work too: start yours first.",
+                (false, Some("WiVRn")) => "Open the WiVRn app on the headset (Meta Quest, Pico) and connect to this PC. Launch in VR starts WiVRn's server if it isn't running and waits for the headset.",
+                (false, Some("Monado")) => "Monado: Launch in VR starts its user service (monado.service) if you have one; otherwise start monado-service first.",
+                _ => "Meta Quest 3: open Steam Link on the headset and connect to this PC. Launch in VR starts SteamVR if it isn't running. WiVRn (Quest, Pico) and Monado work too: pick one in Settings → General.",
             };
             let help = if vr.installed_version.is_some() {
-                format!("1. {runtime} If no VR runtime is running, Launch in VR starts SteamVR for you.\n2. Click Launch in VR. The EA app opens first (sign in if it asks), then the game appears in the headset.\nSteam's own Play button starts the normal, flat game, not VR.")
+                format!("1. {runtime}\n2. Click Launch in VR. The EA app opens first (sign in if it asks), then the game appears in the headset.\nSteam's own Play button starts the normal, flat game, not VR.")
             } else {
                 runtime.to_owned()
             };
@@ -1155,6 +1160,22 @@ impl App {
                 "Draconis finds Steam copies (native, Flatpak, Snap), EA app and Epic copies in Draconis or Heroic prefixes, and folders you add."
             }, 11.0, theme::faint()));
         });
+        if state.os != "Windows" {
+            let vr = &state.vr;
+            group(ui, |ui| {
+                form_row(ui, "VR runtime", |ui| {
+                    let options: Vec<(String, String)> = [("automatic", "Automatic"), ("steamvr", "SteamVR"), ("wivrn", "WiVRn"), ("monado", "Monado")]
+                        .iter().map(|(k, t)| (k.to_string(), t.to_string())).collect();
+                    let current = options.iter().find(|(k, _)| *k == vr.runtime_preference).map_or("Automatic", |(_, t)| t.as_str()).to_owned();
+                    widgets::menu_picker(ui, icons, "vr-runtime", Some("eyeglasses"), &current, &options, |key| {
+                        sender.send(json!({ "cmd": "setVRRuntime", "id": key }));
+                    });
+                });
+                if let Some(reason) = &vr.runtime_reason { ui.label(text(reason, 11.0, theme::faint())); }
+                let installed = if vr.installed_runtimes.is_empty() { "none".to_owned() } else { vr.installed_runtimes.join(", ") };
+                ui.label(text(&format!("Installed: {installed}. Automatic picks WiVRn when it's installed, then SteamVR, then Monado."), 11.0, theme::faint()));
+            });
+        }
         let mut prefs_changed = false;
         group(ui, |ui| {
             form_row(ui, "Update Northstar automatically", |ui| {
@@ -1301,6 +1322,26 @@ impl App {
             if Button::new("Check for Updates").icon("arrow-clockwise").width(w).show(ui, &mut self.icons).clicked() { sender.cmd("checkForUpdate"); }
         });
         ui.label(text("Licensed under GPL-3.0-or-later. Uses liquid-rust, egui, wgpu and resvg (MIT/Apache-2.0), ZIPFoundation (MIT), swift-crypto (Apache-2.0), the Inter and Roboto Condensed fonts (SIL OFL 1.1) and Phosphor icons (MIT); see THIRD-PARTY-NOTICES.md. umu-launcher (GPL-3.0) and GE-Proton are downloaded only when you ask.", 11.0, theme::faint()));
+    }
+}
+
+/// What the VR card says about the chosen runtime.
+fn runtime_line(vr: &crate::engine::Vr) -> String {
+    if !vr.checked {
+        return "Checking for a VR runtime…".into();
+    }
+    if let Some(other) = &vr.other_runtime {
+        if vr.runtime.as_deref() != Some(other.as_str()) { return format!("{other} is your OpenXR runtime."); }
+    }
+    let Some(name) = &vr.runtime else {
+        return "No VR runtime found. Install WiVRn (Meta Quest, Pico) or SteamVR, or start Monado.".into();
+    };
+    match (name.as_str(), vr.runtime_state.as_deref()) {
+        ("WiVRn", Some("ready")) => "WiVRn is ready: your headset is connected.".into(),
+        (_, Some("ready")) => format!("{name} is running."),
+        (_, Some("waitingForHeadset")) => format!("{name} is running. Open WiVRn on your headset and connect to this PC."),
+        (_, Some("notInstalled")) => format!("{name} isn't installed. Install it, or pick another VR runtime in Settings."),
+        _ => format!("{name} isn't running. Launch in VR starts it."),
     }
 }
 

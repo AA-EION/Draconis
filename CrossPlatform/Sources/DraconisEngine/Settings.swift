@@ -10,6 +10,8 @@ struct Settings: Codable, Equatable {
     var autoUpdateNorthstar = true
     var showConsole = false
     var setupDone = false
+    /// Optional so settings saved before it existed still load; nil is automatic.
+    var vrRuntime: VRRuntimePreference?
 
     static var file: URL { CorePaths.dataDirectory.appendingPathComponent("settings.json") }
 

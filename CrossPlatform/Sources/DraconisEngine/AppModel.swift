@@ -62,7 +62,13 @@ final class AppModel {
     var vrBusy = false
     var vrPhase: String?
     var vrProgress: Double?
-    var vrRuntime: VRRuntimeStatus?
+    var vrInstalledRuntimes: Set<VRRuntimeID> = []
+    var vrChoice: VRRuntimeChoice?
+    var vrRuntimeState: VRRuntimeState?
+    var vrSteamVRRunning = false
+    var vrActiveOpenXR: String?
+    var vrChecked = false
+    @ObservationIgnored let gpu = GPUVendor.detect()
     var vrError: String?
 
     init() {

@@ -83,6 +83,14 @@ struct VRState: Codable, Equatable {
     var otherRuntime: String?
     var activeRuntime: String?
     var checked: Bool
+    /// Settings → VR runtime: automatic, steamvr, wivrn, monado.
+    var runtimePreference: String
+    /// The runtime a VR launch will use, why, and its state (notInstalled, stopped, waitingForHeadset, ready).
+    var runtime: String?
+    var runtimeReason: String?
+    var runtimeRecommended: Bool
+    var runtimeState: String?
+    var installedRuntimes: [String]
 }
 
 struct EngineState: Codable, Equatable {
@@ -173,8 +181,11 @@ extension AppModel {
             vr: VRState(
                 supported: vrSupported, installedVersion: vrRecord?.version, latestVersion: vrLatest?.mod.version,
                 updateAvailable: vrUpdateAvailable, busy: vrBusy, phase: vrPhase, progress: vrProgress, error: vrError,
-                steamVRRunning: vrRuntime?.steamVRRunning ?? false, steamVRInstalled: vrRuntime?.steamVRInstalled ?? false,
-                otherRuntime: vrRuntime?.otherRunning, activeRuntime: vrRuntime?.activeOpenXR, checked: vrRuntime != nil)
+                steamVRRunning: vrSteamVRRunning, steamVRInstalled: vrInstalledRuntimes.contains(.steamVR),
+                otherRuntime: vrOtherRuntime, activeRuntime: vrActiveOpenXR, checked: vrChecked,
+                runtimePreference: (settings.vrRuntime ?? .automatic).rawValue, runtime: vrChoice?.runtime.name,
+                runtimeReason: vrChoice?.reason, runtimeRecommended: vrChoice?.recommended ?? false,
+                runtimeState: vrRuntimeState?.rawValue, installedRuntimes: VRRuntimeID.allCases.filter(vrInstalledRuntimes.contains).map(\.name))
         )
     }
 
@@ -227,7 +238,11 @@ extension AppModel {
         case "uninstallVR": await uninstallVR()
         case "launchVR": await launchVR()
         case "startSteamVR": startSteamVR()
+        case "startVRRuntime": await startVRRuntime()
         case "refreshVR": await refreshVR()
+        case "setVRRuntime":
+            settings.vrRuntime = command.id.flatMap(VRRuntimePreference.init(rawValue:)) ?? .automatic
+            await refreshVR()
         case "checkForUpdate": await checkForDraconisUpdate()
         case "dismissError": error = nil
         default: Log.warn("engine", "Unknown command \(command.cmd)")

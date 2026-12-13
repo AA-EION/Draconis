@@ -27,10 +27,44 @@ extension AppModel {
         return SteamLocator.installs().first
     }
 
+    func vrBackend(_ id: VRRuntimeID) -> any VRRuntimeBackend {
+        switch id {
+        case .steamVR: return SteamVRBackend(steam: gameSteam)
+        case .wivrn: return WiVRnBackend()
+        case .monado: return MonadoBackend()
+        }
+    }
+
+    /// Windows: another active OpenXR runtime (Quest Link, Virtual Desktop…) can't be seen; trust it.
+    var vrOtherRuntime: String? {
+        #if os(Windows)
+        guard let active = vrActiveOpenXR, VRRuntimes.hint(active) != .steamVR else { return nil }
+        return active
+        #else
+        guard vrRuntimeState == .ready, let choice = vrChoice, choice.runtime != .steamVR else { return nil }
+        return choice.runtime.name
+        #endif
+    }
+
     func refreshVR(fetchLatest: Bool = false) async {
         vrRecord = selectedGame.flatMap { TitanfallVR.isInstalled(in: $0.root) ? TitanfallVR.record(in: $0.root) : nil }
-        let steam = gameSteam
-        vrRuntime = await Task.detached { VRRuntimeStatus.detect(steam: steam) }.value
+        #if os(Windows)
+        let candidates: [VRRuntimeID] = [.steamVR]
+        #else
+        let candidates = VRRuntimeID.allCases
+        #endif
+        let backends = candidates.map(vrBackend)
+        let steamVR = SteamVRBackend(steam: gameSteam)
+        let (installed, active, steamVRRunning) = await Task.detached {
+            (Set(backends.filter { $0.isInstalled() }.map(\.id)), VRRuntimes.activeOpenXR(), steamVR.isRunning())
+        }.value
+        vrInstalledRuntimes = installed
+        vrActiveOpenXR = active
+        vrSteamVRRunning = steamVRRunning
+        vrChoice = VRRuntimes.choose(preference: settings.vrRuntime ?? .automatic, installed: installed, gpu: gpu,
+                                     activeHint: VRRuntimes.hint(active))
+        vrRuntimeState = if let choice = vrChoice { await vrBackend(choice.runtime).state() } else { nil }
+        vrChecked = true
         if fetchLatest, vrLatest == nil { vrLatest = try? await TitanfallVR.latest() }
     }
 
@@ -140,6 +174,10 @@ extension AppModel {
                 status = "Checking the VC++ runtime…"
                 try await VCRuntime.ensure(prefix: prefix)
             }
+            if vrChoice?.runtime == .wivrn, let command = await WiVRnBus.steamCommand() {
+                let pairs = WiVRnBus.steamEnvironment(command).map { "\($0.key)=\($0.value)" }
+                Log.info("vr", "WiVRn's Steam options: \(pairs.isEmpty ? "none" : pairs.joined(separator: " ")) (the launch wrapper applies them)")
+            }
             try LinuxSteamVR.writeLaunchArguments(gameRoot: game.root)
             guard let steam = LaunchPlanner.steamCommand(kind: kind) else { throw LaunchPlanner.PlanError.noSteam }
             let logStart = LinuxSteamVR.launchLogSize()
@@ -154,27 +192,46 @@ extension AppModel {
         }
     }
 
-    /// Start SteamVR when no VR runtime is running, and wait for it.
+    /// Start the chosen runtime if it's stopped and wait until it's ready: for
+    /// WiVRn that means a headset is connected, not just a running server.
     func ensureVRRuntime() async throws {
         await refreshVR()
-        guard let runtime = vrRuntime else { return }
-        switch runtime.plan {
-        case .ready:
-            return
-        case .startActive(let name):
-            throw LaunchFailure("\(name) is your active OpenXR runtime but it isn't running. Start it (or switch to SteamVR), then launch again.")
-        case .noRuntime:
-            throw LaunchFailure("No VR runtime found. Install SteamVR (Steam → Library → Tools), or start WiVRn or Monado, then launch again.")
-        case .startSteamVR:
-            startSteamVR()
-            status = "Starting SteamVR… Meta Quest 3: open Steam Link on the headset and connect to this PC."
-            for _ in 0..<60 {
-                try await Task.sleep(for: .seconds(2))
-                await refreshVR()
-                if vrRuntime?.steamVRRunning == true { return }
-            }
-            throw LaunchFailure("SteamVR didn't start within 2 minutes. Start it from Steam (or connect with Steam Link), then launch again.")
+        if vrOtherRuntime != nil, vrChoice?.runtime != .wivrn { return }
+        guard let choice = vrChoice else {
+            throw LaunchFailure("No VR runtime found. Install WiVRn (Meta Quest, Pico) or SteamVR (Steam → Library → Tools), or start Monado, then launch again.")
         }
+        let backend = vrBackend(choice.runtime), name = choice.runtime.name
+        var state = await backend.state()
+        if state == .ready { return }
+        guard state != .notInstalled else {
+            throw LaunchFailure("\(name) isn't installed. Install it, or pick another VR runtime in Settings.")
+        }
+        if state == .stopped {
+            status = "Starting \(name)…"
+            Log.run("vr", "Starting \(name)")
+            try await backend.start()
+        }
+        let (waiting, seconds, timeout): (String, Int, String) = switch choice.runtime {
+        case .wivrn:
+            ("Open WiVRn on your headset and connect to this PC.", 180,
+             "Your headset didn't connect to WiVRn within 3 minutes. Open the WiVRn app on the headset (on the same network as this PC) and check the WiVRn window on this PC, then launch again.")
+        case .steamVR:
+            ("Starting SteamVR… Meta Quest 3: open Steam Link on the headset and connect to this PC.", 120,
+             "SteamVR didn't start within 2 minutes. Start it from Steam (or connect with Steam Link), then launch again.")
+        case .monado:
+            ("Starting Monado…", 60, "Monado didn't start within a minute. Start monado-service, then launch again.")
+        }
+        status = waiting
+        for _ in 0..<(seconds / 2) {
+            try await Task.sleep(for: .seconds(2))
+            state = await backend.state()
+            vrRuntimeState = state
+            if state == .ready {
+                Log.ok("vr", "\(name) is ready")
+                return
+            }
+        }
+        throw LaunchFailure(timeout)
     }
 
     #if !os(Windows)
@@ -203,20 +260,27 @@ extension AppModel {
     #endif
 
     func startSteamVR() {
-        guard let steam = gameSteam else { return }
-        #if os(Windows)
-        let exe = steam.root.appendingPathComponent("steam.exe").path
-        try? Spawner.launch(exe, ["steam://run/\(VRRuntimeStatus.steamVRAppID)"])
-        #else
-        guard let command = LaunchPlanner.steamCommand(kind: steam.kind.rawValue) else { return }
-        try? Spawner.launch(command[0], Array(command.dropFirst()) + ["steam://run/\(VRRuntimeStatus.steamVRAppID)"])
-        #endif
+        Task { try? await SteamVRBackend(steam: gameSteam).start() }
         status = "Starting SteamVR…"
         Task {
             try? await Task.sleep(for: .seconds(8))
             await refreshVR()
             if status == "Starting SteamVR…" { status = nil }
         }
+    }
+
+    /// The card's "Start" button for the chosen runtime.
+    func startVRRuntime() async {
+        guard let choice = vrChoice else { return }
+        do {
+            try await vrBackend(choice.runtime).start()
+            status = "Starting \(choice.runtime.name)…"
+        } catch {
+            vrError = error.localizedDescription
+        }
+        try? await Task.sleep(for: .seconds(4))
+        await refreshVR()
+        if status == "Starting \(choice.runtime.name)…" { status = nil }
     }
 
     func prepareWrapper() throws {

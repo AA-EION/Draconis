@@ -107,6 +107,27 @@ public enum Spawner {
         }
     }
 
+    /// Run on the host (through `flatpak-spawn` when sandboxed) and return the exit status and stdout (small outputs only).
+    public static func output(_ executable: String, _ arguments: [String]) async throws -> (status: Int32, output: String) {
+        let process = Process()
+        let pipe = Pipe()
+        let (exe, args, env) = hostCommand(executable, arguments, [:], nil)
+        process.executableURL = URL(fileURLWithPath: exe)
+        process.arguments = args
+        process.environment = env
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        let status: Int32 = try await withCheckedThrowingContinuation { cont in
+            process.terminationHandler = { cont.resume(returning: $0.terminationStatus) }
+            do { try process.run() } catch {
+                process.terminationHandler = nil
+                cont.resume(throwing: error)
+            }
+        }
+        return (status, String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
+    }
+
     /// Run and return stdout (small outputs only).
     public static func capture(_ executable: String, _ arguments: [String]) throws -> String {
         let process = Process()

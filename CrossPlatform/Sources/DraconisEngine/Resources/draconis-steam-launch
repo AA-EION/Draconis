@@ -88,6 +88,33 @@ inner() {
   esac
 }
 
+# WiVRn's Steam options as KEY=VALUE lines: nothing in the string is run.
+# Same rules as WiVRnBus.steamEnvironment in DraconisPlatform.
+wivrn_env() {
+  local word words
+  read -ra words <<< "$1"
+  for word in "${words[@]}"; do
+    [[ $word =~ ^([A-Z_][A-Z0-9_]*)=([A-Za-z0-9_./:,+@%=-]*)$ ]] || continue
+    case "${BASH_REMATCH[1]}" in LD_*|BASH_ENV|ENV|PATH|HOME|SHELL|IFS|PS4) continue ;; esac
+    printf '%s=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  done
+}
+
+wivrn_steam_command() { # the SteamCommand property of WiVRn's server, if it's on the session bus
+  local out
+  command -v busctl >/dev/null 2>&1 || return 1
+  out=$(timeout 4 busctl --user --timeout=2 get-property io.github.wivrn.Server /io/github/wivrn/Server \
+    io.github.wivrn.Server SteamCommand 2>/dev/null) || return 1
+  [[ $out == 's "'*'"' ]] || return 1
+  out=${out#s \"}
+  printf '%s' "${out%\"}"
+}
+
+if [ "${1:-}" = --wivrn-env ]; then
+  wivrn_env "${2:-}"
+  exit 0
+fi
+
 if [ "${1:-}" = --inner ]; then
   shift
   inner "$@"
@@ -131,10 +158,29 @@ if [ "$mode" = vr ]; then # Monado's and WiVRn's sockets aren't visible in Steam
   run_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
   rw=()
   for s in "$run_dir/monado_comp_ipc" "$run_dir/wivrn/comp_ipc" "$run_dir/wivrn_comp_ipc"; do [ -e "$s" ] && rw+=("$s"); done
+  if steam_command=$(wivrn_steam_command); then
+    applied=()
+    while IFS='=' read -r key value; do
+      if [ "$key" = PRESSURE_VESSEL_FILESYSTEMS_RW ]; then
+        IFS=: read -ra paths <<< "$value"
+        rw+=("${paths[@]}")
+      else
+        export "$key=$value"
+      fi
+      applied+=("$key=$value")
+    done < <(wivrn_env "$steam_command")
+    log "WiVRn's Steam options: ${applied[*]:-none}"
+  fi
   if [ ${#rw[@]} -gt 0 ]; then
-    shared=$(IFS=:; echo "${rw[*]}")
-    export PRESSURE_VESSEL_FILESYSTEMS_RW="${PRESSURE_VESSEL_FILESYSTEMS_RW:+$PRESSURE_VESSEL_FILESYSTEMS_RW:}$shared"
-    log "Sharing VR runtime sockets with Steam's container: $shared"
+    declare -A seen=()
+    merged=()
+    IFS=: read -ra existing <<< "${PRESSURE_VESSEL_FILESYSTEMS_RW:-}"
+    for p in "${existing[@]}" "${rw[@]}"; do
+      [ -n "$p" ] && [ -z "${seen[$p]:-}" ] && { seen[$p]=1; merged+=("$p"); }
+    done
+    PRESSURE_VESSEL_FILESYSTEMS_RW=$(IFS=:; echo "${merged[*]}")
+    export PRESSURE_VESSEL_FILESYSTEMS_RW
+    log "Sharing with Steam's container: $PRESSURE_VESSEL_FILESYSTEMS_RW"
   fi
 fi
 pre=("${cmd[@]:0:runner_i}")

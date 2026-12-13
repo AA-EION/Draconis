@@ -101,6 +101,34 @@ Researched liquid-glass options for Linux/Windows, with pros and cons:
 
 Two other architecture options were weighed: rewriting the logic in Rust, or linking Swift as a library. The engine-process split was chosen to keep the tested Swift logic.
 
+## VR runtime backends, phase 1 (v0.15.0-dev.2)
+
+Done:
+- `CrossPlatform/Sources/DraconisPlatform/VRRuntime.swift`: `VRRuntimeBackend` with SteamVR, WiVRn and
+  Monado; `VRRuntimes.choose` (manual preference wins; Automatic = WiVRn > SteamVR > Monado, WiVRn
+  recommended on NVIDIA; `active_runtime.json` only breaks ties); `GPUVendor` from sysfs.
+  The old `VRRuntimeStatus` is gone.
+- WiVRn over D-Bus (`busctl --user` via `Spawner.output`, so Flatpak goes through `flatpak-spawn --host`).
+  `ready` = `HeadsetConnected`; no answer = stopped. Start order: user unit `wivrn`, Flatpak
+  `io.github.wivrn.wivrn` (its dashboard starts the server), `wivrn-dashboard`, `wivrn-server`.
+- `ensureVRRuntime` starts the chosen runtime and polls every 2 s (WiVRn 3 min, SteamVR 2 min, Monado 1 min).
+- Settings: `vrRuntime` (optional, nil = Automatic); protocol `setVRRuntime` / `startVRRuntime`;
+  `VRState` carries the preference, choice, reason, state and installed runtimes. UI: picker in
+  Settings → General, reason + state line and a Start button on the VR card.
+- Wrapper: applies WiVRn's `SteamCommand` pairs (key regex, value charset, denylist; never executed) and
+  merges `PRESSURE_VESSEL_FILESYSTEMS_RW` without duplicates. Test mode: `draconis-steam-launch --wivrn-env '<string>'`.
+- `AppVersion.isNewer` compares SemVer with prereleases, so a `-dev.N` build isn't offered a downgrade
+  and stable users aren't offered prereleases (the updater reads `releases/latest`).
+- Tests in `VRTests.swift` (selection, preference vs hint, busctl parsing, malicious SteamCommand,
+  Swift/bash parity, version order). Snapshots of the VR card and Settings were checked.
+
+Not tested (needs a headset or a real desktop):
+- The live WiVRn D-Bus connection and `HeadsetConnected` flipping; the property format was taken from
+  WiVRn's source (v26.9), not from a running server.
+- Starting WiVRn from its Flatpak or the user unit; starting Monado from its unit.
+- The windowed UI with the live engine (only `--snapshot` with sample state and an engine run in a fake home).
+- A full VR launch through WiVRn with the merged Steam options.
+
 ## Environment notes
 
 - Dev container: Swift 6.4.3 is at `/opt/swift-6.4.3-RELEASE-ubuntu24.04/usr/bin` (not on PATH by default). Rust is in `~/.cargo`. Xvfb, openbox, xdotool and ImageMagick are useful for windowed tests. The software Vulkan driver is at `/opt/lavapipe`.

@@ -23,6 +23,18 @@ All notable changes to Draconis are documented here.
   logic a separate Swift process. GTK 4 and the Windows App SDK are no longer
   needed; a Vulkan or OpenGL driver is.
 
+### VR: choose the runtime (Linux)
+- Settings → General → VR runtime: Automatic (default), SteamVR, WiVRn or Monado.
+  Automatic picks WiVRn when it's installed (recommended on NVIDIA, where
+  SteamVR's reprojection struggles), then SteamVR, then Monado. The VR card
+  says which runtime it uses and why.
+- WiVRn counts as ready only once a headset is connected (read over D-Bus),
+  not just because its server runs. "Launch in VR" starts WiVRn or Monado when
+  they're stopped and asks you to connect the headset, instead of failing.
+- VR launches apply WiVRn's recommended Steam options (environment variables
+  only; nothing from them is executed).
+- Draconis no longer offers a release as an update to a newer prerelease.
+
 ---
 
 ## [0.14.3] — 2026-11-27

@@ -445,7 +445,7 @@ final class AppModel {
         guard let (data, _) = try? await URLSession.shared.data(for: request),
               let tag = (try? JSONDecoder().decode(Release.self, from: data))?.tag_name else { return }
         let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-        if latest.compare(AppInfo.version, options: .numeric) == .orderedDescending {
+        if AppVersion.isNewer(latest, than: AppInfo.version) {
             newerVersion = latest
             Log.info("update", "Draconis \(latest) is available")
         }
